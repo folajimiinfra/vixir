@@ -36,7 +36,7 @@ dependencies {
     implementation("org.bouncycastle:bcprov-jdk18on:1.79")
 
     // JSON schema validation for experiment configs
-    implementation("com.networknt:json-schema-validator:1.5.6")
+    implementation("com.networknt:json-schema-validator:3.0.9")
 
     // Rate limiting — implemented via in-process token bucket (no extra dep needed)
 
