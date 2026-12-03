@@ -30,7 +30,7 @@ dependencies {
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.9")
 
     // JWT encoding (issuing access + refresh tokens)
-    implementation("com.nimbusds:nimbus-jose-jwt:9.40")
+    implementation("com.nimbusds:nimbus-jose-jwt:10.11")
 
     // Password hashing — argon2id
     implementation("org.bouncycastle:bcprov-jdk18on:1.79")
