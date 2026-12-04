@@ -1,6 +1,6 @@
 # Vixir design references
 
-Rendered from the Vixir design canvas (https://claude.ai/artifact/5aXMLGBe5VVwqSuSj8myPP). Every file is named `<screen-code>-<slug>.png`; a `--<state>` suffix shows the same screen in another state. Retina (2×) PNGs: divide pixel sizes by 2 for CSS px. Desktop frames are 1440 px wide, mobile 390 px.
+Rendered from the Vixir screen design set. Every file is named `<screen-code>-<slug>.png`; a `--<state>` suffix shows the same screen in another state. Retina (2×) PNGs: divide pixel sizes by 2 for CSS px. Desktop frames are 1440 px wide, mobile 390 px.
 
 The same list lives in code at `apps/web/src/routes/screens.ts` (route, spec and design files per code).
 

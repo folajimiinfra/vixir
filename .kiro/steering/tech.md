@@ -5,14 +5,14 @@ inclusion: always
 
 ## Stack
 - Monorepo: pnpm workspaces + Turborepo. Node 22. TypeScript strict everywhere.
-- Web: React 18 + Vite + TypeScript, React Router, Tailwind CSS, shadcn/ui (Radix). PWA via vite-plugin-pwa (Workbox).
-- State: Zustand (local), TanStack Query (server). Forms: React Hook Form + Zod.
+- Web: React 19 + Vite + TypeScript, React Router, Tailwind CSS, Lucide icons, PWA (`manifest.webmanifest` + `sw.js`).
+- State: Zustand (local), typed fetch API client (`apps/web/src/lib/api.ts`).
 - Lab rendering: SVG in React driven by a requestAnimationFrame loop. No canvas/WebGL for P0.
 - Simulation: `packages/sim-core` — pure TypeScript, no DOM, no Date.now / Math.random inside models (inject time and RNG).
-- Backend: Java 21 LTS + Spring Boot 3.5.16 in `apps/api` (upgrade to 4.x after the hackathon), built with Gradle (Kotlin DSL). Spring Web (REST, OpenAPI via springdoc), Spring Security (JWT + Google OAuth2 login), Spring Data JPA + PostgreSQL, Flyway migrations, Bean Validation. Marking runs here (authoritative). LiveKit room tokens issued with the LiveKit Java server SDK. See java-backend.md.
-- Vix agent: Python 3.12, LiveKit Agents, LangGraph, Claude API. Lives in `apps/vix-agent`.
-- Tests: Vitest + fast-check (TS property tests); JUnit 5 + jqwik (Java property tests) + Testcontainers (Postgres) + MockMvc; Playwright for E2E; pytest for the agent.
-- Lint/format: ESLint + Prettier (TS), Ruff (Python).
+- Backend: Java 21 LTS + Spring Boot 3.5 in `apps/api` (upgrade to 4.x after the hackathon), built with Gradle (Kotlin DSL). Spring Web (REST, OpenAPI via springdoc), Spring Security (JWT + Google OAuth2 login), Spring Data JPA + PostgreSQL 17, Flyway migrations, Bean Validation. Marking runs here (authoritative). LiveKit room tokens issued with the LiveKit Java server SDK. See java-backend.md.
+- Vix agent: Python 3.12 (`uv`), aiohttp HTTP/WebSocket server (`:8090`), full-duplex Gemini Live bridge, LiveKit Agents, 18-node LangGraph, and multi-provider LLM router. Lives in `apps/vix-agent`.
+- Tests: Vitest + fast-check (TS property tests); JUnit 5 + jqwik (Java property tests) + Testcontainers (Postgres) + MockMvc; pytest + Hypothesis for the agent.
+- Lint/format: TypeScript `tsc --noEmit` + experiment schema validator (TS/JSON), Ruff (Python).
 
 ## Conventions
 - Use named exports; one React component per file; files kebab-case, components PascalCase.
@@ -24,7 +24,7 @@ inclusion: always
 - Secrets only via env vars; never commit keys. `.env.example` lists every variable.
 
 ## Commands
-- `pnpm dev` — web app; `pnpm test` — all TS tests; `pnpm test:props` — TS property tests only
-- `./gradlew bootRun` in apps/api — backend on :8080; `./gradlew test` — all Java tests incl. jqwik properties
-- `docker compose up` — Postgres + api + web for local and school-server mode
-- `pnpm --filter sim-core test`; `uv run pytest` in apps/vix-agent
+- `pnpm dev` — web app (`:5173`); `pnpm test` — all TS tests; `pnpm test:props` — TS property tests only; `pnpm lint` — typecheck + experiment validation
+- `SPRING_PROFILES_ACTIVE=demo ./gradlew bootRun` in `apps/api` — backend on `:8081`; `./gradlew test` — all Java tests incl. jqwik properties
+- `docker compose up -d --build` — Postgres (`:5432`) + API (`:8081`)
+- `pnpm --filter @vixir/sim-core test`; `uv run ruff check . && uv run pytest` in `apps/vix-agent`

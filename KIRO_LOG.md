@@ -29,7 +29,7 @@ Honest, specific log of how Kiro specs, steering files, hooks, and property-base
 - `sim-core-test-on-save.json` (`PostFileSave`, `packages/sim-core/**`) — runs `pnpm --filter @vixir/sim-core test` (including `fast-check` property suites) on simulation edits.
 
 ### MCP & External Tooling
-- Standard GitHub Actions workflows (`.github/workflows/ci.yml`, `security.yml`, `deploy.yml`, `keepalive.yml`) enforce `.kiro/` presence, Semgrep SAST, Gitleaks secret scanning, and multi-stack test gates before Firebase Hosting and Render deployment.
+- Standard GitHub Actions workflows (`.github/workflows/ci.yml`, `security.yml`, `deploy.yml`) enforce `.kiro/` presence, Semgrep SAST, Gitleaks secret scanning, and multi-stack test gates before Firebase Hosting and Render deployment.
 
 ---
 
@@ -47,7 +47,8 @@ Honest, specific log of how Kiro specs, steering files, hooks, and property-base
 | 2026-11-23 | Folajimi | Full-Stack Wiring | Wired `apps/web` to `apps/api` (`:8081`): `AuthProvider` + `RequireAuth` guard, live dashboard/library/report states (zero hardcoded cards), per-row reading persistence to `attempt_event`, and `F3` mark release/review | Replaced prototype state with real PostgreSQL-backed attempts and marks |
 | 2026-11-23 – 2026-11-24 | Folajimi | Vix Agent (`apps/vix-agent`) | Built 18-node multi-agent LangGraph, 42-turn eval set, aiohttp HTTP/WS server (`:8090`), and full-duplex Gemini 3.1 Flash Live audio-to-audio WebSocket with 16 kHz PCM capture, real-time `spotlight`, `switch_lab`, and dynamic Tutorial Sandbox bench construction | Eliminated push-TTS latency and STT hallucinations; hands-free persistent call across routes |
 | 2026-11-24 – 2026-11-25 | Folajimi | Isometric CAD, Scope & Polish | Added 30° Isometric Drawing Studio (`D8`), desktop-only phone gate, portal-wide page-aware Vix tours, non-Chrome audio warning badge, and scoped Biology labs as "Coming soon" | Focused hackathon demo on 4 polished, high-reliability disciplines (Physics, Chemistry, Electronics, Engineering) |
-| 2026-11-24 – 2026-11-26 | Folajimi | Deployment, Security & PWA | Added Firebase Hosting + Render Blueprint (`render.yaml`), blocking Semgrep + Gitleaks security gate, non-root API container, 10-min Render keep-alive poller, PWA manifest + service worker, and shared experiment configs/marking fixtures for Titration, Ohm's Law, and Beam | Production-deployed stack with automated security/test gates and 4 schema-validated experiments |
+| 2026-11-24 – 2026-11-26 | Folajimi | Deployment, Security & PWA | Added Firebase Hosting + Render Blueprint (`render.yaml`), blocking Semgrep + Gitleaks security gate, non-root API container, PWA manifest + service worker, and shared experiment configs/marking fixtures for Titration, Ohm's Law, and Beam | Production-deployed stack with automated security/test gates and 4 schema-validated experiments |
+| 2026-12-01 – 2026-12-04 | Folajimi / Kiro | Vix Step-by-Step Teaching & Pre-Submission Audit | Added silent live screen-change sync to Gemini Live, real DOM student-mistake diagnostics, one-step-at-a-time narrated worked examples (`run_demo_step`), per-point Results Graph walkthrough (`open_worked_example_graph` / `highlight_graph_point` / `return_to_lab_for_practice`), and cleaned legacy deploy/placeholder artifacts | Eliminated cross-screen confusion and unguided data dumps; clean, consistent submission tree |
 
 ---
 

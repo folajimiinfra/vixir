@@ -2,6 +2,14 @@
 
 Browser-based practical laboratory built for Kiroween 2026 so secondary and university students can run realistic practicals — with real instrument errors, seeded randomness, authoritative server-side marking, and a full-duplex voice guide (Vix) — without needing a fully stocked physical lab. MIT licensed.
 
+## Live Demo
+
+- **Web App (Firebase Hosting):** https://vixir-web.web.app *(desktop browser recommended; Google Chrome gives the best Vix live voice experience)*
+- **Demo accounts:**
+  - **Student:** `student@demo.vixir.org` (or matric `2025/16/16/0416`) / `demo1234`
+  - **Teacher:** `teacher@demo.vixir.org` / `demo1234`
+  - **Public preview (no login):** Open the landing page and click **Try the Pendulum Lab** (`/lab/physics/pendulum`).
+
 ## Active disciplines
 
 - **Physics:** Simple pendulum (`phy.pendulum.g`), glass block refraction, principle of moments
@@ -79,7 +87,6 @@ cd apps/vix-agent && uv run ruff check . && uv run pytest -q
 | `ci.yml` | PRs and push to `main` | Path-filtered web/packages, Java API, Python agent checks + `.kiro/` presence check |
 | `security.yml` | PRs and push to `main` | Gitleaks secret scan + Semgrep SAST |
 | `deploy.yml` | Push to `main` / manual | Gated by Gitleaks, Semgrep, and all 3 test suites → Firebase Hosting + Render deploy hooks |
-| `keepalive.yml` | Every 10 minutes | Liveness poll against Render API (`/actuator/health`) and Vix Agent (`/health`) |
 
 ### Hosting setup (Firebase Hosting + Render Blueprint)
 

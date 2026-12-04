@@ -1,4 +1,4 @@
-"""Gemini 3.8 Neural TTS Service for Vix Agent (modeled on luminarix/voice-integrations FrontdeskVoicePreviewService).
+"""Gemini 3.8 Neural TTS Service for Vix Agent.
 
 Uses `gemini-3.8-flash-lite-tts` and `gemini-3.8-flash-tts` with `responseModalities: ["AUDIO"]`
 and Gemini prebuilt neural voices (`Aoede`, `Charon`, `Kore`, `Orus`, `Sulafat`, `Erinome`)
