@@ -1749,6 +1749,10 @@ export function VixSpotlightFloatingCard({
   // Silence follow-up check-in & 60s auto-end countdown refs/state
   const onEndCallRef = useRef(onEndCall);
   onEndCallRef.current = onEndCall;
+  const dimNonActiveRef = useRef(dimNonActive);
+  dimNonActiveRef.current = dimNonActive;
+  const onToggleDimRef = useRef(onToggleDim);
+  onToggleDimRef.current = onToggleDim;
   const turnFinishedRef = useRef<boolean>(false);
   const followUpCountRef = useRef<number>(0);
   const silenceTimerRef = useRef<number | null>(null);
@@ -2352,6 +2356,20 @@ export function VixSpotlightFloatingCard({
                 }
               }
             } else if (msg.type === 'bench_control') {
+              // Leaving tour dimming behind: always ensure the full bench is bright & clear during worked examples!
+              if (dimNonActiveRef.current) {
+                onToggleDimRef.current();
+              }
+              if (
+                msg.action === 'start_tutorial_sandbox' ||
+                msg.action === 'run_demo_step' ||
+                msg.action === 'load_demo_circuit' ||
+                msg.action === 'end_tutorial_sandbox'
+              ) {
+                clearScheduledGuideBeacons();
+                setVixGuideBeacon(null);
+                onSelectStep(3);
+              }
               // Vix directly operates the REAL lab bench controls in Live Tutorial Sandbox Mode!
               window.dispatchEvent(
                 new CustomEvent('vix:bench-control', {
@@ -2363,7 +2381,6 @@ export function VixSpotlightFloatingCard({
               );
             } else if (msg.type === 'ui_action') {
               if (msg.action === 'start_tour') {
-                if (!dimNonActive) onToggleDim();
                 onSelectStep(0);
                 setLastIntent('studio_tour');
               }
