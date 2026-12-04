@@ -1,7 +1,6 @@
 """Native Full-Duplex Gemini 3.1 Flash Live + LangGraph Multi-Agent Realtime Voice Bridge.
 
-Modeled directly on `luminarix/voice-router` (`pipelines/native.py` + `transports/web_transport.py`),
-upgraded for Vixir's virtual science laboratory:
+Built for Vixir's virtual science laboratory:
 - Streams raw 16 kHz mono 16-bit PCM binary frames continuously from the browser WebSocket to
   Google's `models/gemini-3.1-flash-live-preview` BidiGenerateContent WebSocket.
 - Streams raw 24 kHz mono 16-bit PCM audio frames back to the browser in ~250–400 ms (no push-TTS!).
@@ -83,7 +82,9 @@ VIX_LIVE_TOOLS: list[dict[str, Any]] = [
                     "'tool-rail', 'apparatus-tray', 'bench', 'instrument-dock', 'event-log', 'data-panel'. "
                     "On WEBSITE PORTAL pages (/app, /labs, /library, /apparatus): "
                     "'site-sidebar', 'nav-dashboard', 'nav-labs', 'nav-experiments', 'nav-encyclopedia', "
-                    "'nav-notebook', 'nav-assignments', 'nav-grades', 'site-account', 'site-main'."
+                    "'nav-notebook', 'nav-assignments', 'nav-grades', 'site-account', 'site-main'. "
+                    "On RESULTS & GRAPH pages (/attempt/.../results): "
+                    "'results-table', 'results-graph', 'results-slope', 'results-precautions', 'results-return-lab'."
                 ),
                 "parameters": {
                     "type": "OBJECT",
@@ -152,8 +153,10 @@ VIX_LIVE_TOOLS: list[dict[str, Any]] = [
                 "name": "operate_bench_control",
                 "description": (
                     "Physically operate a real control on the student's lab bench during a Live Tutorial Sandbox "
-                    "so the student watches you build and perform the experiment step by step! "
-                    "Pendulum actions: 'place_protractor', 'set_length_cm' (value 30..100), 'set_release_angle' (value 5..25), "
+                    "so the student watches you build and perform the experiment ONE EXPLAINED STEP AT A TIME! "
+                    "TEACHING STEP ACTION (Pendulum, Electronics, Beam): 'run_demo_step' with `step` = 'setup' | 'trial_1' | 'trial_2' | 'trial_3' | 'trial_4' "
+                    "(optional `demo_id` on Electronics). ALWAYS execute ONE step per turn and explain HOW and WHY we got the numbers before moving to the next step—NEVER dump all 4 trials silently at once! "
+                    "Pendulum actions: 'run_demo_step', 'place_protractor', 'set_length_cm' (value 30..100), 'set_release_angle' (value 5..25), "
                     "'set_eye_level' (value 1 or 0), 'toggle_swing' (value 1 or 0), 'start_stopwatch', 'stop_stopwatch', "
                     "'reset_stopwatch', 'record_demo_trial'. "
                     "Engineering Beam Deflection actions: 'set_material' (material: 'aluminium'|'brass'|'steel'), 'set_span' (value: 0.6|0.8|1.0), "
@@ -173,6 +176,10 @@ VIX_LIVE_TOOLS: list[dict[str, Any]] = [
                         "action": {
                             "type": "STRING",
                             "description": "The exact bench action name to execute visibly on screen.",
+                        },
+                        "step": {
+                            "type": "STRING",
+                            "description": "For run_demo_step: 'setup', 'trial_1', 'trial_2', 'trial_3', or 'trial_4' — run ONE step at a time and teach the student HOW we got that result!",
                         },
                         "demo_id": {
                             "type": "STRING",
@@ -232,6 +239,54 @@ VIX_LIVE_TOOLS: list[dict[str, Any]] = [
                         "lab_route": {
                             "type": "STRING",
                             "description": "Exact target route such as '/lab/chemistry/titration', '/apparatus', or '/app'.",
+                        }
+                    },
+                    "required": ["lab_route"],
+                },
+            },
+            {
+                "name": "open_worked_example_graph",
+                "description": (
+                    "Navigate the student smoothly to the full Worked Example Graph Sheet (`/attempt/demo/results?sandbox=1`) "
+                    "after running a sandbox worked example so you can walk them through the table, explain EACH plotted point "
+                    "using `highlight_graph_point`, explain the best-fit straight line & slope triangle (`results-slope`), "
+                    "and then call `return_to_lab_for_practice` to bring them back to their own lab bench."
+                ),
+                "parameters": {"type": "OBJECT", "properties": {}},
+            },
+            {
+                "name": "highlight_graph_point",
+                "description": (
+                    "Pulse a specific plotted point (0-indexed: 0 = Point 1, 1 = Point 2, 2 = Point 3, 3 = Point 4, ...) "
+                    "in glowing orange on the Results Graph while you explain that exact (x, y) coordinate or correct an outlier point."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "point_index": {
+                            "type": "NUMBER",
+                            "description": "Zero-based index of the plotted point to spotlight (0 for Point 1, 1 for Point 2, etc.).",
+                        },
+                        "label": {
+                            "type": "STRING",
+                            "description": "Short badge label describing the point, e.g. 'Point 1 (0.40 m, 4.25 s²)' or 'Outlier point'.",
+                        },
+                    },
+                    "required": ["point_index"],
+                },
+            },
+            {
+                "name": "return_to_lab_for_practice",
+                "description": (
+                    "Exit the worked-example sandbox/graph walkthrough, restore the student's real untouched lab bench and "
+                    "saved readings, and navigate them cleanly back into the lab so they can now perform the practical themselves."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "lab_route": {
+                            "type": "STRING",
+                            "description": "Target lab route to return to, e.g. '/lab/physics/pendulum', '/lab/electronics/ohms-law', '/lab/engineering/beam', '/lab/engineering/isometric'.",
                         }
                     },
                     "required": ["lab_route"],
@@ -351,22 +406,20 @@ def _build_live_system_instruction(
         "  • Bottom: `instrument-dock` (the active lab's bottom controls, meters/gauges, and Record button) and `event-log` (timestamped practical replay log).\n"
         "  • Right side: `data-panel` (the active lab's readings table, Live graph preview, and Assistant).\n"
         "  Cover 2–3 related components per turn, calling `spotlight_region` for each, then ask if they have questions before moving to the next side!\n"
-        "LIVE BENCH TUTORIAL WALKTHROUGH (CRITICAL — NO HARDCODED 4-STEP SCRIPT!):\n"
-        "- If the student asks you to walk them through an example or show them how to do the practical:\n"
-        "  1. On Pendulum Lab: call `start_tutorial_sandbox` with a Mars-gravity pendulum sandbox, then operate controls step by step (`place_protractor` -> `set_length_cm` -> `set_release_angle` -> `set_eye_level` -> `start_stopwatch` -> `stop_stopwatch` -> `record_demo_trial`).\n"
-        "  2. On Engineering Beam Deflection Lab: call `start_tutorial_sandbox` (automatically switches to an analogous Aluminium beam at 0.800 m span with an empty hanger so their Mild Steel bench stays untouched!), then operate controls step by step: `zero_gauge` -> `set_masses(2)` -> `tap_bench` -> `record_demo_trial` -> `set_masses(4)` -> `tap_bench` -> `record_demo_trial` -> `set_phase('unloading')` -> `set_masses(2)` -> `tap_bench` -> `record_demo_trial` so they see both loading & unloading hysteresis and the live δ-vs-W plot!\n"
-        "  3. On Electronics Lab: you have SIX curated, properly-wired analogous demos! ALWAYS prefer passing `demo_id` to `start_tutorial_sandbox` or calling `operate_bench_control(action='load_demo_circuit', demo_id=...)` so the board clears and visibly places every component and orthogonal wire cleanly step by step with guaranteed closed-loop physics:\n"
-        "     • `ohms_10ohm_analog` — 10 Ω Carbon Resistor Ohm's Law verification (great first demo!)\n"
-        "     • `series_resistors` — Two Resistors in Series (5 Ω + 10 Ω = 15 Ω)\n"
-        "     • `parallel_resistors` — Two Resistors in Parallel (10 Ω || 10 Ω = 5 Ω)\n"
-        "     • `led_current_limiter` — Green LED + 10 Ω Current-Limiting Resistor\n"
-        "     • `diode_forward_bias` — Silicon Diode Forward Bias (0.65 V knee + 5 Ω)\n"
-        "     • `rc_branch` — RC Parallel Capacitor Branch (10 Ω || 100 µF)\n"
-        "     After wiring the demo, step through adjusting `set_rheostat` and `record_demo_trial` across 2–3 settings so they see the live ammeter/voltmeter needles move and the V–I graph plot! Tell the student they can also ask for ANY of the other 5 Electronics demos (or click the demo pills in the banner)!\n"
-        "     If you ever build a custom circuit manually with `add_component`, omit `x`/`y` (auto-places cleanly in the canonical slot) and wire using the exact `node_id` returned by `add_component` (e.g. `battery1`, `rheostat1`, `ammeter1`, `resistor1`, `voltmeter1`, `key1`), making sure the series loop closes back to `battery1:b` and `voltmeter1` connects across the load.\n"
-        "  3. There is NO fixed step count—take as many steps as needed until the student fully understands! After every 1–2 actions, briefly explain WHY you did that step and invite follow-up questions before proceeding.\n"
-        "  4. If the student interrupts with a follow-up question or asks for a different demo, respond immediately and switch demos seamlessly with `load_demo_circuit`.\n"
-        "  5. When they are confident and ready to try themselves, call `end_tutorial_sandbox` so their own real bench and readings are restored.\n"
+        "STEP-BY-STEP NARRATED WORKED EXAMPLE & GRAPH WALKTHROUGH (TEACH EVERY INSTRUMENT & CALCULATION!):\n"
+        "- CORE TEACHING PRINCIPLE: Whenever you touch or use ANY instrument, slider, meter, key, mass, or formula during a worked example, ALWAYS explain to the student WHAT it is, HOW you are using it, and WHY a real scientist does it that way (e.g., why we time 20 oscillations instead of 1 to reduce reaction-time error, why θ₀ ≤ 10° keeps simple harmonic motion linear, why eye-level prevents parallax, why ammeter is in series and voltmeter is in parallel, why we open key K between readings to avoid heating, why we zero the dial gauge and tap the bench to remove stiction). Spotlight the region (`bench`, `instrument-dock`, `data-panel`) as you use it so their eyes follow along!\n"
+        "- Teach ONE STEP AT A TIME using `operate_bench_control(action='run_demo_step', step=...)`:\n"
+        "  • STEP 1 (`step='setup'`): Enter the analogous sandbox (Pendulum on Mars g = 3.72 m/s², Electronics 10 Ω carbon resistor or chosen `demo_id`, or Aluminium 0.800 m beam). Explain every single apparatus item and precaution you just set up and WHY it matters, then ask the student if the setup makes sense before taking Trial 1!\n"
+        "  • STEP 2 (`step='trial_1'`): Run ONLY Trial 1! Explain clearly HOW we took the measurement and HOW we calculated EVERY column in that row (e.g. 'At L = 40 cm, 20 swings took 41.26 seconds — we time 20 swings to reduce stopwatch reaction error — then divide 41.26 by 20 to get period T = 2.063 seconds, and square it to get T squared = 4.256' — OR 'With rheostat at 16 ohms, the series ammeter reads I = 0.17 A and the parallel voltmeter reads V = 1.69 V, so V divided by I gives 10 ohms'). Check that the student understands before moving on!\n"
+        "  • STEP 3 (`step='trial_2'`): Run Trial 2! Explain HOW changing the control (longer string L = 55 cm, sliding rheostat Rh down to 10 Ω, or adding 400 g on the hanger) physically changes the reading and starts forming a straight-line trend on the live preview.\n"
+        "  • STEP 4 (`step='trial_3'`, then `step='trial_4'`): Run Trials 3 and 4 one at a time while explaining why we need multiple spread-out points for a reliable straight line, then ask if they are ready to inspect the full graph sheet!\n"
+        "  • STEP 5 (`open_worked_example_graph`): Navigate onto the full Graph Plot sheet! Spotlight `results-table`, then `results-graph`, and explain EACH plotted point using `highlight_graph_point(0)`, `1`, `2`, `3`—showing the (x, y) coordinates, why the best-fit straight line averages out small errors, and `results-slope` (how the physical constant is derived from the slope triangle!).\n"
+        "  • STEP 6 (`return_to_lab_for_practice(lab_route)`): Once they understand the graph and slope, bring them smoothly back to their own real lab bench so they can practice on their own while you watch and gently correct any mistakes!\n"
+        "  • CRITICAL RULE: NEVER silently generate multiple rows in one turn! Always teach the instrument, the measurement, and the math for each step and check in with the student.\n"
+        "  • On Isometric Drawing: call `start_tutorial_sandbox`, then teach one stage per turn explaining each line weight (`draw_iso_crate` -> explain faint 2H boxing-in -> `draw_iso_outlines` -> explain bold HB visible edges -> `draw_iso_hidden` -> explain dashed hidden-detail edges -> `end_tutorial_sandbox`).\n"
+        "LIVE STUDENT CORRECTION & SCREEN-CHANGE AWARENESS:\n"
+        "- Whenever you receive a `[LIVE SCREEN CONTEXT UPDATE: ...]` message, immediately adopt that new screen, route, headings, and visible regions as your current reality—NEVER talk about a previous page after the student navigates away!\n"
+        "- Always check `warnings` from `inspect_student_screen` and live screen updates. If the student makes a real mistake (e.g., pendulum release angle > 10°, eye parallax off-level, open circuit loop, plug key open, dial gauge stiction, missing unloading phase, inconsistent decimal places, fewer than 5 points, or an outlier on their graph), GENTLY and clearly correct them, explain WHY that mistake affects accuracy, and tell them the exact adjustment to fix it (without ever revealing graded final answers)!\n"
         "- NAVIGATION RULE (WORKS FROM ANYWHERE ON THE SITE): If the student says 'take me to a lab' or 'open a lab' WITHOUT naming which lab, ALWAYS ask which one they want first (Physics: Pendulum/Refraction/Moments, Chemistry: Titration/Qualitative Analysis, Electronics: Ohm's Law, or Engineering: Beam Deflection/Isometric Drawing; Biology is coming soon). The moment they name a lab or practical, call `switch_lab` immediately!\n"
         "- If the student asks you to build or draw a circuit on the Electronics board, call `build_circuit_setup` or `operate_bench_control`.\n"
         "- For physics/chemistry/biology/electronics/engineering theory or precautions, call `consult_science_knowledge_graph` so your explanation is grounded in WAEC/NECO curriculum.\n"
@@ -412,6 +465,52 @@ class GeminiLiveVixBridge:
         self._turn_user_transcript = ""
         self._turn_assistant_transcript = ""
         self._sandbox_kind_counts: dict[str, int] = {}
+        self._last_pushed_context_sig: str = ""
+
+    async def _push_silent_screen_context(
+        self, g_ws: aiohttp.ClientWebSocketResponse, *, reason: str
+    ) -> None:
+        """Silently update Gemini Live's active context (turnComplete=False) when screen or warnings change."""
+        sim = (self.screen_map.sim or {}) if self.screen_map else {}
+        screen_kind = str(
+            sim.get("screenKind")
+            or ("lab" if _is_lab_workspace_route(self.current_route) else "portal")
+        )
+        headings = sim.get("headings") or []
+        warnings = sim.get("warnings") or []
+        readings_count = sim.get("readingsCount", 0)
+        sandbox_active = bool(sim.get("sandboxActive", False))
+        visible_ids = (
+            [r.id for r in self.screen_map.regions if r.visible]
+            if self.screen_map
+            else []
+        )
+        sig = f"{self.current_route}|{screen_kind}|{sandbox_active}|{readings_count}|{warnings}"
+        if sig == self._last_pushed_context_sig:
+            return
+        self._last_pushed_context_sig = sig
+
+        summary = (
+            f"[LIVE SCREEN CONTEXT UPDATE ({reason}): "
+            f"route={self.current_route}, screenKind={screen_kind}, title='{self.experiment_title}', "
+            f"isLabPage={_is_lab_workspace_route(self.current_route)}, sandboxActive={sandbox_active}, "
+            f"readingsCount={readings_count}, visibleRegions={visible_ids}, "
+            f"headings={headings[:4]}, studentWarnings={warnings}. "
+            "Always base your answers strictly on this CURRENT screen and gently correct any studentWarnings when relevant.]"
+        )
+        try:
+            await g_ws.send_str(
+                json.dumps(
+                    {
+                        "clientContent": {
+                            "turns": [{"role": "user", "parts": [{"text": summary}]}],
+                            "turnComplete": False,
+                        }
+                    }
+                )
+            )
+        except Exception as exc:
+            logger.debug("Skipped silent screen context update: %s", exc)
 
     async def send_browser_json(self, payload: dict[str, Any]) -> None:
         if not self.browser_ws.closed and not self._closed:
@@ -603,6 +702,36 @@ class GeminiLiveVixBridge:
                 resp["wiringHint"] = (
                     f"Use '{assigned_node_id}' as from_node/to_node in wire_components."
                 )
+            if action == "run_demo_step":
+                step_name = str(params.get("step") or "setup")
+                route_l = (self.current_route or "").lower()
+                if "pendulum" in route_l:
+                    step_facts = {
+                        "setup": "Entered Mars sandbox (g_demo = 3.72 m/s²), placed protractor at pivot, set L = 40.0 cm, small angle θ₀ = 8° (≤ 10°), and aligned eye level (no parallax). Explain WHY these precautions matter, then ask if ready for Trial 1.",
+                        "trial_1": "Trial 1 recorded: L = 40.0 cm (0.40 m), 20 oscillations took t = 41.26 s → T = 41.26 / 20 = 2.063 s → T² = 4.256 s². Walk the student through how T and T² were calculated, then check if they follow before Trial 2!",
+                        "trial_2": "Trial 2 recorded: L = 55.0 cm (0.55 m), t₂₀ = 48.38 s → T = 2.419 s → T² = 5.852 s². Point out how increasing length slowed the swing and increased T² linearly.",
+                        "trial_3": "Trial 3 recorded: L = 70.0 cm (0.70 m), t₂₀ = 54.58 s → T = 2.729 s → T² = 7.447 s².",
+                        "trial_4": "Trial 4 recorded: L = 85.0 cm (0.85 m), t₂₀ = 60.14 s → T = 3.007 s → T² = 9.042 s². All 4 demo points are plotted and ready for `open_worked_example_graph`!",
+                    }
+                    resp["stepSummary"] = step_facts.get(step_name, f"Completed {step_name}.")
+                elif "ohms" in route_l or "electronics" in route_l:
+                    step_facts = {
+                        "setup": "Wired the analogous 10 Ω carbon resistor circuit step-by-step (battery E = 4.5 V, rheostat Rh, ammeter A in SERIES, 10 Ω resistor R1, voltmeter V in PARALLEL across R1, plug key K). Explain series A vs parallel V, then ask if ready for Trial 1.",
+                        "trial_1": "Trial 1 recorded: Rh = 16 Ω, current I = 0.17 A, voltage V = 1.69 V → ratio V/I ≈ 10.0 Ω. Explain how dividing V by I verifies Ohm's law, then check if they follow!",
+                        "trial_2": "Trial 2 recorded: lowered Rh to 10 Ω → less total resistance so current rose to I = 0.22 A, V = 2.18 V.",
+                        "trial_3": "Trial 3 recorded: lowered Rh to 6 Ω → I = 0.27 A, V = 2.71 V.",
+                        "trial_4": "Trial 4 recorded: lowered Rh to 2 Ω → I = 0.36 A, V = 3.57 V. All 4 V-I points are ready for `open_worked_example_graph`!",
+                    }
+                    resp["stepSummary"] = step_facts.get(step_name, f"Completed {step_name}.")
+                elif "beam" in route_l:
+                    step_facts = {
+                        "setup": "Switched to analogous Aluminium beam (E = 70 GPa, span L = 0.800 m) with empty hanger and zeroed the dial gauge bezel. Explain why we zero with empty hanger first, then ask if ready for Load 1.",
+                        "trial_1": "Load 1 recorded: 200 g (W = 1.96 N), tapped bench to release plunger stiction, recorded mean deflection δ.",
+                        "trial_2": "Load 2 recorded: 400 g (W = 3.92 N), tapped bench — notice deflection doubled proportionally with load!",
+                        "trial_3": "Load 3 recorded: 600 g (W = 5.88 N), tapped bench and recorded.",
+                        "trial_4": "Load 4 recorded: 800 g (W = 7.84 N) with unloading hysteresis check. Ready for `open_worked_example_graph`!",
+                    }
+                    resp["stepSummary"] = step_facts.get(step_name, f"Completed {step_name}.")
             return resp
 
         if name == "end_tutorial_sandbox":
@@ -617,6 +746,57 @@ class GeminiLiveVixBridge:
             return {
                 "status": "tutorial_sandbox_closed",
                 "note": "Student's real bench and saved PostgreSQL readings have been restored.",
+            }
+
+        if name == "open_worked_example_graph":
+            self.current_route = "/attempt/demo/results?sandbox=1"
+            await self.send_browser_json(
+                {
+                    "type": "rpc",
+                    "method": "navigate",
+                    "payload": {"to": "/attempt/demo/results?sandbox=1"},
+                }
+            )
+            return {
+                "status": "opened_worked_example_graph",
+                "route": "/attempt/demo/results?sandbox=1",
+                "nextHint": (
+                    "The student is now viewing the full Worked Example Graph sheet. "
+                    "Spotlight 'results-table', then 'results-graph', walk through each point with "
+                    "highlight_graph_point(0, 1, 2, 3), explain 'results-slope', and when ready call "
+                    "return_to_lab_for_practice to bring them back to their own lab bench."
+                ),
+            }
+
+        if name == "highlight_graph_point":
+            idx = int(args.get("point_index", 0))
+            lbl = str(args.get("label") or f"Plot Point {idx + 1}")
+            await self.send_browser_json(
+                {
+                    "type": "rpc",
+                    "method": "highlightPlotPoint",
+                    "payload": {"pointIndex": idx, "label": lbl},
+                }
+            )
+            return {"status": "highlighted_plot_point", "pointIndex": idx, "label": lbl}
+
+        if name == "return_to_lab_for_practice":
+            raw_route = str(args.get("lab_route") or "/lab/physics/pendulum").strip()
+            if "biology" in raw_route.lower() or not raw_route.startswith("/lab/"):
+                raw_route = "/lab/physics/pendulum"
+            self._sandbox_kind_counts.clear()
+            self.current_route = raw_route
+            await self.send_browser_json(
+                {
+                    "type": "rpc",
+                    "method": "navigate",
+                    "payload": {"to": raw_route, "clearSandbox": True},
+                }
+            )
+            return {
+                "status": "returned_to_lab_for_practice",
+                "route": raw_route,
+                "note": "Sandbox closed, student's real bench & readings restored, ready for independent practice.",
             }
 
         if name == "switch_lab":
@@ -826,9 +1006,25 @@ class GeminiLiveVixBridge:
                 mtype = data.get("type")
                 if mtype == "screenmap" and data.get("screenMap"):
                     try:
+                        prev_warnings = (
+                            list((self.screen_map.sim or {}).get("warnings") or [])
+                            if self.screen_map
+                            else []
+                        )
+                        prev_route = self.current_route
                         self.screen_map = ScreenMap.parse_validated_payload(data["screenMap"])
+                        if self.screen_map.route:
+                            self.current_route = self.screen_map.route
                         if self.screen_map.pointerTarget:
                             self.pointer_target = self.screen_map.pointerTarget
+                        new_warnings = list((self.screen_map.sim or {}).get("warnings") or [])
+                        if self.current_route != prev_route or new_warnings != prev_warnings:
+                            await self._push_silent_screen_context(
+                                g_ws,
+                                reason="route_changed"
+                                if self.current_route != prev_route
+                                else "diagnostics_changed",
+                            )
                     except Exception as exc:
                         logger.debug("Ignored invalid live screenmap: %s", exc)
 
@@ -847,8 +1043,8 @@ class GeminiLiveVixBridge:
                                         "realtimeInput": {
                                             "text": (
                                                 f"The student just clicked and pointed at '{pt.label}' "
-                                                f"(region={pt.regionId}, value={pt.value or 'n/a'}). "
-                                                "Briefly explain what that exact component or control does in this lab."
+                                                f"(region={pt.regionId}, value={pt.value or 'n/a'}, route={self.current_route}). "
+                                                "Briefly explain what that exact element or control does on this current screen."
                                             )
                                         }
                                     }
@@ -878,6 +1074,7 @@ class GeminiLiveVixBridge:
                         new_title,
                         self.is_authenticated,
                     )
+                    await self._push_silent_screen_context(g_ws, reason="page_changed")
 
                 elif mtype == "text":
                     txt = (data.get("text") or "").strip()

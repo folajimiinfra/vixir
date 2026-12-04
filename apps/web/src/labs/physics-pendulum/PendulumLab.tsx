@@ -9,6 +9,7 @@ import {
   useLabSessionStore,
   computeRegressionForRows,
 } from '../../store/labSessionStore';
+import { setSandboxGraphDataset } from '../../lib/sandboxDemoBridge';
 
 interface PendulumReading {
   id: number;
@@ -106,10 +107,205 @@ export function PendulumLab() {
       if (action === 'end_tutorial_sandbox') {
         setTutorialSandbox(null);
         setDemoReadings([]);
+        setSandboxGraphDataset(null);
         setStopwatchRunning(false);
         setStopwatchTime(0);
         setOscCount(0);
         setLogMsg('log > Exited Vix Tutorial Sandbox — your real bench and saved readings are restored.');
+        return;
+      }
+
+      if (action === 'run_demo_step') {
+        const step = String(params.step || 'setup');
+        const demoG = 3.72;
+        const lengthsByStep: Record<string, { idx: number; Lcm: number }> = {
+          trial_1: { idx: 0, Lcm: 40 },
+          trial_2: { idx: 1, Lcm: 55 },
+          trial_3: { idx: 2, Lcm: 70 },
+          trial_4: { idx: 3, Lcm: 85 },
+        };
+
+        if (step === 'setup') {
+          setTutorialSandbox({
+            gDemo: demoG,
+            title: String(params.scenarioTitle || 'Tutorial Demo: Pendulum on Mars (g = 3.72 m/s²)'),
+            note: String(
+              params.analogNote ||
+                'Step-by-step Mars worked example — your real Earth readings stay completely untouched.'
+            ),
+          });
+          setDemoReadings([]);
+          setSandboxGraphDataset(null);
+          setProtractorPlaced(true);
+          setEyeLevel(true);
+          setLengthCm(40);
+          setReleaseAngle(8);
+          setIsSwinging(false);
+          setCurrentAngle(8);
+          setStopwatchRunning(false);
+          setStopwatchTime(0);
+          setOscCount(0);
+          setLogMsg(
+            'log > [Vix Demo · Step 1 Setup] Entered Mars sandbox, placed protractor, aligned eye level (no parallax), set L = 40.0 cm & θ₀ = 8°.'
+          );
+          return;
+        }
+
+        const spec = lengthsByStep[step];
+        if (spec) {
+          if (!tutorialSandbox) {
+            setTutorialSandbox({
+              gDemo: demoG,
+              title: 'Tutorial Demo: Pendulum on Mars (g = 3.72 m/s²)',
+              note: 'Step-by-step Mars worked example — your real Earth readings stay completely untouched.',
+            });
+          }
+          setProtractorPlaced(true);
+          setEyeLevel(true);
+          setReleaseAngle(8);
+          setLengthCm(spec.Lcm);
+          setIsSwinging(true);
+          setCurrentAngle(8);
+          const n = 20;
+          const p = pendulumPeriod(spec.Lcm / 100, demoG, 8);
+          const tElapsed = Number((p * n).toFixed(2));
+          const periodS = Number((tElapsed / n).toFixed(3));
+          const periodSquared = Number((periodS * periodS).toFixed(3));
+          setStopwatchRunning(false);
+          setStopwatchTime(tElapsed);
+          setOscCount(n);
+
+          const nextRow = {
+            id: spec.idx + 1,
+            lengthCm: spec.Lcm,
+            timeS: tElapsed,
+            oscillations: n,
+            periodS,
+            periodSquared,
+          };
+
+          setDemoReadings((prev) => {
+            const updated = [
+              ...prev.filter((r) => Math.abs(r.lengthCm - spec.Lcm) > 1.5),
+              nextRow,
+            ].sort((a, b) => a.lengthCm - b.lengthCm);
+
+            if (updated.length >= 2) {
+              setSandboxGraphDataset({
+                lab: 'physics',
+                returnRoute: '/lab/physics/pendulum',
+                returnLabel: 'Pendulum Lab',
+                title: 'Simple Pendulum on Mars (Analogous Worked Example)',
+                subtitle: 'T² against L plot (g_demo = 3.72 m s⁻²)',
+                xLabel: 'Length L',
+                yLabel: 'Period squared T²',
+                xUnit: 'm',
+                yUnit: 's²',
+                extraColHeader: 't₂₀ (s)',
+                xMax: 1.0,
+                yMax: 10.0,
+                formulaNote: 'g_demo = 4π² / slope = 39.48 / 10.61',
+                derivedConstantLabel: 'Mars gravity g_demo',
+                derivedConstantValue: '3.72 m s⁻² (vs Earth 9.81 m s⁻²)',
+                points: updated.map((b, i) => ({
+                  sn: i + 1,
+                  x: b.lengthCm / 100,
+                  y: b.periodSquared,
+                  xFormatted: (b.lengthCm / 100).toFixed(2),
+                  yFormatted: b.periodSquared.toFixed(3),
+                  extraCol: `${b.timeS.toFixed(2)} s`,
+                })),
+              });
+            }
+            return updated;
+          });
+          setLogMsg(
+            `log > [Vix Demo · Trial ${spec.idx + 1}/4] L = ${spec.Lcm.toFixed(1)} cm → t₂₀ = ${tElapsed.toFixed(2)} s → T = ${periodS.toFixed(3)} s → T² = ${periodSquared.toFixed(3)} s².`
+          );
+          return;
+        }
+      }
+
+      if (action === 'run_smooth_worked_example') {
+        const demoG = 3.72;
+        setTutorialSandbox({
+          gDemo: demoG,
+          title: String(params.scenarioTitle || 'Tutorial Demo: Pendulum on Mars (g = 3.72 m/s²)'),
+          note: String(
+            params.analogNote ||
+              'Smooth 4-point Mars worked example — your real Earth readings stay completely untouched.'
+          ),
+        });
+        setDemoReadings([]);
+        setProtractorPlaced(true);
+        setEyeLevel(true);
+        setReleaseAngle(8);
+        setIsSwinging(true);
+        setLogMsg('log > [Vix Worked Example] Running smooth 4-point Mars pendulum demonstration...');
+
+        const lengths = [40, 55, 70, 85];
+        const built: Array<{
+          id: number;
+          lengthCm: number;
+          timeS: number;
+          oscillations: number;
+          periodS: number;
+          periodSquared: number;
+        }> = [];
+
+        lengths.forEach((Lcm, idx) => {
+          window.setTimeout(() => {
+            setLengthCm(Lcm);
+            setCurrentAngle(8);
+            const n = 20;
+            const p = pendulumPeriod(Lcm / 100, demoG, 8);
+            const tElapsed = Number((p * n).toFixed(2));
+            const periodS = Number((tElapsed / n).toFixed(3));
+            const periodSquared = Number((periodS * periodS).toFixed(3));
+            setStopwatchTime(tElapsed);
+            setOscCount(n);
+            built.push({
+              id: idx + 1,
+              lengthCm: Lcm,
+              timeS: tElapsed,
+              oscillations: n,
+              periodS,
+              periodSquared,
+            });
+            setDemoReadings([...built]);
+            setLogMsg(
+              `log > [Vix Worked Example] Trial ${idx + 1}/4: L = ${Lcm.toFixed(1)} cm, t₂₀ = ${tElapsed.toFixed(2)} s, T² = ${periodSquared.toFixed(3)} s².`
+            );
+
+            if (idx === lengths.length - 1) {
+              setSandboxGraphDataset({
+                lab: 'physics',
+                returnRoute: '/lab/physics/pendulum',
+                returnLabel: 'Pendulum Lab',
+                title: 'Simple Pendulum on Mars (Analogous Worked Example)',
+                subtitle: 'T² against L plot (g_demo = 3.72 m s⁻²)',
+                xLabel: 'Length L',
+                yLabel: 'Period squared T²',
+                xUnit: 'm',
+                yUnit: 's²',
+                extraColHeader: 't₂₀ (s)',
+                xMax: 1.0,
+                yMax: 10.0,
+                formulaNote: 'g_demo = 4π² / slope = 39.48 / 10.61',
+                derivedConstantLabel: 'Mars gravity g_demo',
+                derivedConstantValue: '3.72 m s⁻² (vs Earth 9.81 m s⁻²)',
+                points: built.map((b) => ({
+                  sn: b.id,
+                  x: b.lengthCm / 100,
+                  y: b.periodSquared,
+                  xFormatted: (b.lengthCm / 100).toFixed(2),
+                  yFormatted: b.periodSquared.toFixed(3),
+                  extraCol: `${b.timeS.toFixed(2)} s`,
+                })),
+              });
+            }
+          }, 650 * (idx + 1));
+        });
         return;
       }
 
@@ -510,12 +706,18 @@ export function PendulumLab() {
                   <span className="font-semibold text-[#E6EBF5]">
                     Readings ({readings.length})
                   </span>
-                  <span className="text-[10px] font-mono text-[#4ADE80]">
-                    {apiSyncStatus === 'syncing'
-                      ? 'Saving...'
-                      : apiSyncStatus === 'offline-queued'
-                        ? 'Saved locally'
-                        : 'Saved to DB'}
+                  <span
+                    className={`text-[10px] font-mono ${
+                      tutorialSandbox ? 'text-[#38BDF8]' : 'text-[#4ADE80]'
+                    }`}
+                  >
+                    {tutorialSandbox
+                      ? 'Sandbox demo (not saved)'
+                      : apiSyncStatus === 'syncing'
+                        ? 'Saving...'
+                        : apiSyncStatus === 'offline-queued'
+                          ? 'Saved locally'
+                          : 'Saved to DB'}
                   </span>
                 </div>
                 {readings.length > 0 && (

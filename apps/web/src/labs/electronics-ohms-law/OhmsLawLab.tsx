@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { Plus, Trash2, RotateCw, RefreshCw } from 'lucide-react';
 import { LabLayout } from '../../lab-shell/LabLayout';
+import { setSandboxGraphDataset } from '../../lib/sandboxDemoBridge';
 
 export type ComponentKind =
   | 'battery'
@@ -938,6 +939,7 @@ export function OhmsLawLab() {
 
   const exitTutorialSandbox = () => {
     clearDemoAnimTimers();
+    setSandboxGraphDataset(null);
     const saved = savedRealBenchRef.current;
     savedRealBenchRef.current = null;
     setTutorialSandbox(null);
@@ -1039,7 +1041,154 @@ export function OhmsLawLab() {
       if (!detail?.action) return;
       const { action, params = {} } = detail;
 
-      if (action === 'load_demo_circuit') {
+      if (action === 'run_demo_step') {
+        const step = String(params.step || 'setup');
+        const demoId = String(params.demo_id || tutorialSandbox?.presetId || 'ohms_10ohm_analog');
+        const preset =
+          ELECTRONICS_DEMO_PRESETS.find((p) => p.id === demoId) ?? ELECTRONICS_DEMO_PRESETS[0]!;
+        const rhByStep: Record<string, { idx: number; rh: number }> = {
+          trial_1: { idx: 0, rh: 16 },
+          trial_2: { idx: 1, rh: 10 },
+          trial_3: { idx: 2, rh: 6 },
+          trial_4: { idx: 3, rh: 2 },
+        };
+
+        if (step === 'setup') {
+          launchElectronicsDemo(preset.id, true);
+          setSandboxGraphDataset(null);
+          return;
+        }
+
+        const spec = rhByStep[step];
+        if (spec) {
+          if (!tutorialSandbox) {
+            launchElectronicsDemo(preset.id, false);
+          }
+          const resistorNodesPreset = preset.nodes.filter((n) => n.kind === 'resistor');
+          const isParallelPreset = preset.id === 'parallel_resistors';
+          const rLoad = isParallelPreset
+            ? 1 / resistorNodesPreset.reduce((s, n) => s + 1 / Math.max(0.1, n.value), 0)
+            : resistorNodesPreset.reduce((s, n) => s + n.value, 0) || 10;
+          const dropV =
+            (preset.nodes.some((n) => n.kind === 'led') ? 1.8 : 0) +
+            (preset.nodes.some((n) => n.kind === 'diode') ? 0.65 : 0);
+          const effEmf = Math.max(0.1, preset.emfV - dropV);
+
+          updateRheostat(spec.rh);
+          setKeyClosed(true);
+          const curr = Number((effEmf / (0.6 + spec.rh + rLoad)).toFixed(2));
+          const volt = Number(
+            Math.min(preset.emfV, curr * rLoad + (curr > 0 ? dropV : 0)).toFixed(2)
+          );
+          const ratio = Number((volt / Math.max(0.01, curr)).toFixed(2));
+          const nextRow: OhmsReading = {
+            id: spec.idx + 1,
+            rhOhm: spec.rh,
+            currentA: curr,
+            voltageV: volt,
+            ratioR: ratio,
+          };
+
+          setDemoReadings((prev) => {
+            const updated = [...prev.filter((r) => r.rhOhm !== spec.rh), nextRow].sort(
+              (a, b) => a.currentA - b.currentA
+            );
+            if (updated.length >= 2) {
+              setSandboxGraphDataset({
+                lab: 'electronics',
+                returnRoute: '/lab/electronics/ohms-law',
+                returnLabel: 'Electronics Lab',
+                title: preset.title,
+                subtitle: 'Worked Example V against I plot',
+                xLabel: 'Current I',
+                yLabel: 'Voltage V',
+                xUnit: 'A',
+                yUnit: 'V',
+                extraColHeader: 'Rh (Ω)',
+                xMax: 0.6,
+                yMax: Math.max(4.5, Math.ceil(preset.emfV)),
+                formulaNote: 'Ohm’s Law: V = I · R, so slope ΔV / ΔI equals equivalent resistance R',
+                derivedConstantLabel: 'Demo Load Resistance R',
+                derivedConstantValue: `${rLoad.toFixed(1)} Ω`,
+                points: updated.map((b, i) => ({
+                  sn: i + 1,
+                  x: b.currentA,
+                  y: b.voltageV,
+                  xFormatted: b.currentA.toFixed(2),
+                  yFormatted: b.voltageV.toFixed(2),
+                  extraCol: `${b.rhOhm} Ω`,
+                })),
+              });
+            }
+            return updated;
+          });
+          setLogMsg(
+            `log > [Vix Demo · Trial ${spec.idx + 1}/4] Rh = ${spec.rh} Ω → I = ${curr.toFixed(2)} A, V = ${volt.toFixed(2)} V (V/I = ${ratio.toFixed(2)} Ω).`
+          );
+        }
+      } else if (action === 'run_smooth_worked_example') {
+        const demoId = String(params.demo_id || 'ohms_10ohm_analog');
+        launchElectronicsDemo(demoId, false);
+        const preset =
+          ELECTRONICS_DEMO_PRESETS.find((p) => p.id === demoId) ?? ELECTRONICS_DEMO_PRESETS[0]!;
+        const rhSteps = [16, 10, 6, 2];
+        const resistorNodesPreset = preset.nodes.filter((n) => n.kind === 'resistor');
+        const isParallelPreset = preset.id === 'parallel_resistors';
+        const rLoad = isParallelPreset
+          ? 1 / resistorNodesPreset.reduce((s, n) => s + 1 / Math.max(0.1, n.value), 0)
+          : resistorNodesPreset.reduce((s, n) => s + n.value, 0) || 10;
+        const dropV =
+          (preset.nodes.some((n) => n.kind === 'led') ? 1.8 : 0) +
+          (preset.nodes.some((n) => n.kind === 'diode') ? 0.65 : 0);
+        const effEmf = Math.max(0.1, preset.emfV - dropV);
+        const built: OhmsReading[] = [];
+
+        const timers: number[] = [];
+        rhSteps.forEach((rhVal, idx) => {
+          timers.push(
+            window.setTimeout(() => {
+              updateRheostat(rhVal);
+              setKeyClosed(true);
+              const curr = Number((effEmf / (0.6 + rhVal + rLoad)).toFixed(2));
+              const volt = Number(Math.min(preset.emfV, curr * rLoad + (curr > 0 ? dropV : 0)).toFixed(2));
+              const ratio = Number((volt / Math.max(0.01, curr)).toFixed(2));
+              built.push({ id: idx + 1, rhOhm: rhVal, currentA: curr, voltageV: volt, ratioR: ratio });
+              setDemoReadings([...built]);
+              setLogMsg(
+                `log > [Vix Worked Example] Trial ${idx + 1}/4: Rh = ${rhVal} Ω → I = ${curr.toFixed(2)} A, V = ${volt.toFixed(2)} V.`
+              );
+              if (idx === rhSteps.length - 1) {
+                setSandboxGraphDataset({
+                  lab: 'electronics',
+                  returnRoute: '/lab/electronics/ohms-law',
+                  returnLabel: 'Electronics Lab',
+                  title: preset.title,
+                  subtitle: 'Worked Example V against I plot',
+                  xLabel: 'Current I',
+                  yLabel: 'Voltage V',
+                  xUnit: 'A',
+                  yUnit: 'V',
+                  extraColHeader: 'Rh (Ω)',
+                  xMax: 0.6,
+                  yMax: Math.max(4.5, Math.ceil(preset.emfV)),
+                  formulaNote: 'Ohm’s Law: V = I · R, so slope ΔV / ΔI equals equivalent resistance R',
+                  derivedConstantLabel: 'Demo Load Resistance R',
+                  derivedConstantValue: `${rLoad.toFixed(1)} Ω`,
+                  points: built.map((b) => ({
+                    sn: b.id,
+                    x: b.currentA,
+                    y: b.voltageV,
+                    xFormatted: b.currentA.toFixed(2),
+                    yFormatted: b.voltageV.toFixed(2),
+                    extraCol: `${b.rhOhm} Ω`,
+                  })),
+                });
+              }
+            }, 650 * (idx + 1))
+          );
+        });
+        demoAnimTimersRef.current = timers;
+      } else if (action === 'load_demo_circuit') {
         const demoId = String(params.demo_id || params.presetId || 'ohms_10ohm_analog');
         const animated = params.animated !== false;
         launchElectronicsDemo(demoId, animated);

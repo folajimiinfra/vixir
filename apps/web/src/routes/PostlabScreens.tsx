@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { Check, AlertCircle } from 'lucide-react';
 import {
   useLabSessionStore,
@@ -8,10 +8,59 @@ import {
 } from '../store/labSessionStore';
 import { useAuth } from '../context/AuthContext';
 import { vixirApi, type MarkReportResponse } from '../lib/api';
+import {
+  getSandboxGraphDataset,
+  setSandboxGraphDataset,
+  type SandboxGraphDataset,
+} from '../lib/sandboxDemoBridge';
+
+function computeSandboxLinearFit(points: Array<{ x: number; y: number }>) {
+  if (points.length < 2) return { slope: 0, intercept: 0, valid: false };
+  const n = points.length;
+  const meanX = points.reduce((s, p) => s + p.x, 0) / n;
+  const meanY = points.reduce((s, p) => s + p.y, 0) / n;
+  let num = 0;
+  let den = 0;
+  for (const p of points) {
+    num += (p.x - meanX) * (p.y - meanY);
+    den += (p.x - meanX) * (p.x - meanX);
+  }
+  if (den <= 1e-9) return { slope: 0, intercept: 0, valid: false };
+  const slope = num / den;
+  const intercept = meanY - slope * meanX;
+  return { slope, intercept, valid: true };
+}
 
 // F1 — Results table, graph & calculations
 export function ResultsGraphScreen() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const isSandboxMode = new URLSearchParams(location.search).get('sandbox') === '1';
+  const [sandboxDataset, setSandboxDatasetState] = useState<SandboxGraphDataset | null>(() =>
+    isSandboxMode ? getSandboxGraphDataset() : null
+  );
+  const [highlightedPointIdx, setHighlightedPointIdx] = useState<number | null>(null);
+  const [highlightedPointLabel, setHighlightedPointLabel] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSandboxDatasetState(isSandboxMode ? getSandboxGraphDataset() : null);
+    setHighlightedPointIdx(null);
+    setHighlightedPointLabel(null);
+  }, [isSandboxMode, location.search]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHighlightPoint = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ pointIndex?: number; label?: string }>).detail;
+      if (!detail) return;
+      const idx = typeof detail.pointIndex === 'number' ? detail.pointIndex : -1;
+      setHighlightedPointIdx(idx >= 0 ? idx : null);
+      setHighlightedPointLabel(detail.label ?? null);
+    };
+    window.addEventListener('vix:highlight-plot-point', onHighlightPoint);
+    return () => window.removeEventListener('vix:highlight-plot-point', onHighlightPoint);
+  }, []);
+
   const rows = useLabSessionStore((s) => s.pendulumRows);
   const hydrateFromBackend = useLabSessionStore((s) => s.hydrateFromBackend);
   const removePendulumRow = useLabSessionStore((s) => s.removePendulumRow);
@@ -102,6 +151,248 @@ export function ResultsGraphScreen() {
     }));
   };
 
+  if (isSandboxMode && sandboxDataset && sandboxDataset.points.length >= 2) {
+    const sbFit = computeSandboxLinearFit(sandboxDataset.points);
+    const xMax = Math.max(0.1, sandboxDataset.xMax);
+    const yMax = Math.max(0.1, sandboxDataset.yMax);
+    const sortedPts = [...sandboxDataset.points].sort((a, b) => a.x - b.x);
+    const xA = sortedPts[0]!.x;
+    const xB = sortedPts[sortedPts.length - 1]!.x;
+    const yA = sbFit.slope * xA + sbFit.intercept;
+    const yB = sbFit.slope * xB + sbFit.intercept;
+    const toSvgX = (x: number) => 70 + (Math.min(xMax, Math.max(0, x)) / xMax) * 520;
+    const toSvgY = (y: number) => 330 - (Math.min(yMax, Math.max(0, y)) / yMax) * 300;
+    const lineEndX = Math.min(xMax, sbFit.slope > 0 ? Math.min(xMax, (yMax - sbFit.intercept) / sbFit.slope) : xMax);
+    const lineStartX = Math.max(0, sbFit.slope > 0 && sbFit.intercept < 0 ? -sbFit.intercept / sbFit.slope : 0);
+
+    const handleReturnToPractice = () => {
+      setSandboxGraphDataset(null);
+      navigate(sandboxDataset.returnRoute);
+    };
+
+    return (
+      <div className="min-h-screen bg-[#F5F7FA] text-[#0E1726]">
+        <header className="bg-[#0F2942] text-white border-b border-[#38BDF8]/40">
+          <div className="max-w-[1240px] mx-auto px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#38BDF8]">
+                VIX WORKED EXAMPLE GRAPH WALKTHROUGH
+              </div>
+              <h1 className="font-display text-base font-bold text-white">
+                {sandboxDataset.title} — {sandboxDataset.subtitle}
+              </h1>
+            </div>
+            <button
+              type="button"
+              data-vix-part="results-return-lab"
+              onClick={handleReturnToPractice}
+              className="px-4 py-2 rounded-xl bg-[#38BDF8] hover:bg-[#0EA5E9] text-[#0B1220] text-xs font-bold cursor-pointer"
+            >
+              ← Return to {sandboxDataset.returnLabel} for Your Own Practice
+            </button>
+          </div>
+        </header>
+
+        <main className="max-w-[1240px] mx-auto px-6 py-7 space-y-6">
+          <section
+            data-vix-part="results-table"
+            className="bg-white rounded-2xl border border-[#E3E8EF] p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <h2 className="font-display text-lg font-bold text-[#0E1726]">
+                Worked Example Table ({sandboxDataset.points.length} demo points — your real table is untouched)
+              </h2>
+              <span className="text-xs font-mono text-[#2448D8] bg-[#EAEFFE] px-2.5 py-1 rounded-full">
+                Click any row or ask Vix to explain each point
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm font-mono">
+                <thead>
+                  <tr className="border-b border-[#E3E8EF] text-xs text-[#6B778C]">
+                    <th className="py-2.5 px-3 text-left">Point #</th>
+                    <th className="py-2.5 px-3 text-right">
+                      {sandboxDataset.xLabel} ({sandboxDataset.xUnit})
+                    </th>
+                    <th className="py-2.5 px-3 text-right">
+                      {sandboxDataset.yLabel} ({sandboxDataset.yUnit})
+                    </th>
+                    {sandboxDataset.extraColHeader && (
+                      <th className="py-2.5 px-3 text-right">{sandboxDataset.extraColHeader}</th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sandboxDataset.points.map((ptItem, idx) => {
+                    const isActive = highlightedPointIdx === idx;
+                    return (
+                      <tr
+                        key={ptItem.sn}
+                        onClick={() => {
+                          setHighlightedPointIdx(idx);
+                          setHighlightedPointLabel(
+                            `Point ${idx + 1}: (${ptItem.xFormatted} ${sandboxDataset.xUnit}, ${ptItem.yFormatted} ${sandboxDataset.yUnit})`
+                          );
+                        }}
+                        className={`border-b border-[#EDF1F7] cursor-pointer transition-colors ${
+                          isActive ? 'bg-[#FEF5EE] text-[#9A3412] font-bold' : 'hover:bg-[#F8FAFC]'
+                        }`}
+                      >
+                        <td className="py-2.5 px-3">Point {idx + 1}</td>
+                        <td className="py-2.5 px-3 text-right">{ptItem.xFormatted}</td>
+                        <td className="py-2.5 px-3 text-right">{ptItem.yFormatted}</td>
+                        {sandboxDataset.extraColHeader && (
+                          <td className="py-2.5 px-3 text-right">{ptItem.extraCol || '—'}</td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <section
+              data-vix-part="results-graph"
+              className="lg:col-span-8 bg-white rounded-2xl border border-[#E3E8EF] p-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <h2 className="font-display text-lg font-bold text-[#0E1726]">
+                  Graph of {sandboxDataset.yLabel} against {sandboxDataset.xLabel}
+                </h2>
+                {highlightedPointLabel && (
+                  <span className="px-3 py-1 rounded-full bg-[#FEF5EE] border border-[#F97316] text-xs font-mono font-semibold text-[#9A3412]">
+                    Spotlight: {highlightedPointLabel}
+                  </span>
+                )}
+              </div>
+
+              <svg
+                viewBox="0 0 640 390"
+                className="w-full h-auto"
+                role="img"
+                aria-label={`Worked example graph of ${sandboxDataset.yLabel} against ${sandboxDataset.xLabel}`}
+              >
+                {[0, 0.2, 0.4, 0.6, 0.8, 1.0].map((frac) => {
+                  const xVal = frac * xMax;
+                  const gx = 70 + frac * 520;
+                  return (
+                    <g key={`x-${frac}`}>
+                      <line x1={gx} y1="30" x2={gx} y2="330" stroke="#EDF1F7" strokeWidth="1" />
+                      <text x={gx} y="348" textAnchor="middle" fill="#475467" fontSize="11" fontFamily="JetBrains Mono, monospace">
+                        {frac === 0 ? '0' : xVal.toFixed(2)}
+                      </text>
+                    </g>
+                  );
+                })}
+                {[0, 0.25, 0.5, 0.75, 1.0].map((frac) => {
+                  const yVal = frac * yMax;
+                  const gy = 330 - frac * 300;
+                  return (
+                    <g key={`y-${frac}`}>
+                      <line x1="70" y1={gy} x2="590" y2={gy} stroke="#EDF1F7" strokeWidth="1" />
+                      <text x="58" y={gy + 4} textAnchor="end" fill="#475467" fontSize="11" fontFamily="JetBrains Mono, monospace">
+                        {frac === 0 ? '0' : yVal.toFixed(1)}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                <line x1="70" y1="30" x2="70" y2="330" stroke="#0E1726" strokeWidth="1.5" />
+                <line x1="70" y1="330" x2="590" y2="330" stroke="#0E1726" strokeWidth="1.5" />
+                <text x="330" y="376" textAnchor="middle" fill="#0E1726" fontSize="12" fontWeight="600">
+                  {sandboxDataset.xLabel} ({sandboxDataset.xUnit})
+                </text>
+                <text x="20" y="180" textAnchor="middle" fill="#0E1726" fontSize="12" fontWeight="600" transform="rotate(-90 20 180)">
+                  {sandboxDataset.yLabel} ({sandboxDataset.yUnit})
+                </text>
+
+                {sbFit.valid && (
+                  <>
+                    <polygon
+                      points={`${toSvgX(xA)},${toSvgY(yA)} ${toSvgX(xB)},${toSvgY(yA)} ${toSvgX(xB)},${toSvgY(yB)}`}
+                      fill="#FEF5EE"
+                      stroke="#F97316"
+                      strokeWidth="1.4"
+                      strokeDasharray="4 3"
+                    />
+                    <line
+                      x1={toSvgX(lineStartX)}
+                      y1={toSvgY(sbFit.slope * lineStartX + sbFit.intercept)}
+                      x2={toSvgX(lineEndX)}
+                      y2={toSvgY(sbFit.slope * lineEndX + sbFit.intercept)}
+                      stroke="#1D4ED8"
+                      strokeWidth="2.4"
+                    />
+                  </>
+                )}
+
+                {sandboxDataset.points.map((ptItem, idx) => {
+                  const px = toSvgX(ptItem.x);
+                  const py = toSvgY(ptItem.y);
+                  const isSpotlit = highlightedPointIdx === idx;
+                  return (
+                    <g key={ptItem.sn}>
+                      {isSpotlit && (
+                        <>
+                          <circle cx={px} cy={py} r="14" fill="#F97316" opacity="0.22" />
+                          <circle cx={px} cy={py} r="8" fill="none" stroke="#F97316" strokeWidth="2.2" />
+                        </>
+                      )}
+                      <line x1={px - 5} y1={py - 5} x2={px + 5} y2={py + 5} stroke={isSpotlit ? '#EA580C' : '#0E1726'} strokeWidth="2" />
+                      <line x1={px - 5} y1={py + 5} x2={px + 5} y2={py - 5} stroke={isSpotlit ? '#EA580C' : '#0E1726'} strokeWidth="2" />
+                      <text
+                        x={Math.min(540, px + 9)}
+                        y={Math.max(44, py - 8)}
+                        fill={isSpotlit ? '#C2410C' : '#475467'}
+                        fontSize={isSpotlit ? '11' : '10'}
+                        fontWeight={isSpotlit ? '700' : '500'}
+                        fontFamily="JetBrains Mono, monospace"
+                      >
+                        P{idx + 1} ({ptItem.xFormatted}, {ptItem.yFormatted})
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </section>
+
+            <aside className="lg:col-span-4 space-y-5">
+              <div
+                data-vix-part="results-slope"
+                className="bg-white rounded-2xl border border-[#E3E8EF] p-6 space-y-3"
+              >
+                <h2 className="font-display text-base font-bold text-[#0E1726]">
+                  Slope &amp; Constant (Worked Example)
+                </h2>
+                <div className="bg-[#F5F7FA] rounded-xl p-4 font-mono text-xs space-y-1.5 text-[#0E1726]">
+                  <div>
+                    slope = Δ{sandboxDataset.yLabel} / Δ{sandboxDataset.xLabel}
+                  </div>
+                  <div className="text-[#2448D8] font-bold">
+                    = {sbFit.slope.toFixed(2)} {sandboxDataset.yUnit}/{sandboxDataset.xUnit}
+                  </div>
+                  <div className="pt-1 text-[#475467]">{sandboxDataset.formulaNote}</div>
+                  <div className="pt-1 font-bold text-[#0F7B45]">
+                    {sandboxDataset.derivedConstantLabel}: {sandboxDataset.derivedConstantValue}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleReturnToPractice}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#2448D8] hover:bg-[#1E3BB3] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Ready to try yourself? Return to {sandboxDataset.returnLabel} →
+                </button>
+              </div>
+            </aside>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#F5F7FA] text-[#0E1726]">
       {/* Header */}
@@ -110,6 +401,7 @@ export function ResultsGraphScreen() {
           <div className="flex items-center gap-3">
             <Link
               to="/lab/physics/pendulum"
+              data-vix-part="results-return-lab"
               className="text-xs font-semibold text-[#2448D8] hover:underline"
             >
               ← Back to bench
@@ -141,7 +433,10 @@ export function ResultsGraphScreen() {
 
       <main className="max-w-[1240px] mx-auto px-6 py-7 space-y-6">
         {/* Table of results */}
-        <section className="bg-white rounded-2xl border border-[#E3E8EF] p-6">
+        <section
+          data-vix-part="results-table"
+          className="bg-white rounded-2xl border border-[#E3E8EF] p-6"
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
             <div>
               <h2 className="font-display text-base font-bold text-[#0E1726]">
@@ -269,7 +564,10 @@ export function ResultsGraphScreen() {
         {/* Bottom 2-Column Grid: Graph + Calculation & Precautions */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Graph of T² against L */}
-          <section className="lg:col-span-8 bg-white rounded-2xl border border-[#E3E8EF] p-6">
+          <section
+            data-vix-part="results-graph"
+            className="lg:col-span-8 bg-white rounded-2xl border border-[#E3E8EF] p-6"
+          >
             <div className="flex flex-wrap items-end justify-between gap-4 mb-5">
               <h2 className="font-display text-lg font-bold text-[#0E1726]">
                 Graph of T² against L
@@ -502,11 +800,15 @@ export function ResultsGraphScreen() {
               )}
 
               {/* Plotted Crosses (×) */}
-              {rows.map((r) => {
+              {rows.map((r, idx) => {
                 const px = 70 + r.lengthM * 520;
                 const py = 330 - (Number(r.periodT2) / 4.0) * 300;
+                const isSpotlit = highlightedPointIdx === idx;
                 return (
-                  <g key={r.sn} stroke="#0E1726" strokeWidth="1.8">
+                  <g key={r.sn} stroke={isSpotlit ? '#EA580C' : '#0E1726'} strokeWidth={isSpotlit ? '2.4' : '1.8'}>
+                    {isSpotlit && (
+                      <circle cx={px} cy={py} r="11" fill="#F97316" fillOpacity="0.2" stroke="#F97316" strokeWidth="2" />
+                    )}
                     <line x1={px - 5} y1={py - 5} x2={px + 5} y2={py + 5} />
                     <line x1={px - 5} y1={py + 5} x2={px + 5} y2={py - 5} />
                   </g>
@@ -522,7 +824,10 @@ export function ResultsGraphScreen() {
 
           {/* Right Column: Calculation + Precautions + Submit */}
           <aside className="lg:col-span-4 space-y-5">
-            <div className="bg-white rounded-2xl border border-[#E3E8EF] p-6 space-y-4">
+            <div
+              data-vix-part="results-slope"
+              className="bg-white rounded-2xl border border-[#E3E8EF] p-6 space-y-4"
+            >
               <h2 className="font-display text-base font-bold text-[#0E1726]">
                 Calculation
               </h2>
@@ -588,7 +893,10 @@ export function ResultsGraphScreen() {
             </div>
 
             {/* Precautions taken (Checkboxes + Dynamic Addable Custom Precautions List) */}
-            <div className="bg-white rounded-2xl border border-[#E3E8EF] p-6 space-y-3">
+            <div
+              data-vix-part="results-precautions"
+              className="bg-white rounded-2xl border border-[#E3E8EF] p-6 space-y-3"
+            >
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-base font-bold text-[#0E1726]">
                   Precautions taken
