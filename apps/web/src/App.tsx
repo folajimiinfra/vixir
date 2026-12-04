@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { AuthProvider, RequireAuth } from './context/AuthContext';
 import { VixCallProvider } from './context/VixCallContext';
 import { DesktopOnlyGate } from './components/DesktopOnlyGate';
@@ -35,7 +35,6 @@ import {
   InstitutionAdminScreen,
 } from './routes/TeacherAdminScreens';
 import { NotFound } from './routes/NotFound';
-import { Placeholder } from './routes/Placeholder';
 import { screens } from './routes/screens';
 
 export function renderScreenByCode(code: string) {
@@ -90,10 +89,8 @@ export function renderScreenByCode(code: string) {
       return <ExperimentBuilderScreen />;
     case 'H1':
       return <InstitutionAdminScreen />;
-    default: {
-      const s = screens.find((sc) => sc.code === code) ?? screens[0]!;
-      return <Placeholder screen={s} />;
-    }
+    default:
+      return <Navigate to="/" replace />;
   }
 }
 

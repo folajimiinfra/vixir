@@ -3,7 +3,7 @@
 ## Introduction
 **Feature:** Vix, the voice and vision lab guide
 
-Vix is an AI lab guide the student can call from any lab (E1 connect, E2 tour). It sees a live semantic map of the screen (and optionally screen-share frames), talks through LiveKit, and can spotlight or point at parts of the screen. Built with LiveKit Agents + LangGraph in `apps/vix-agent`; client in `apps/web/src/vix` and `packages/screen-map`. Architecture notes: project doc `claude/vix-agent-architecture.md`.
+Vix is an AI lab guide the student can call from any lab (E1 connect, E2 tour). It sees a live semantic map of the screen (and optionally screen-share frames), talks through full-duplex Live audio / LiveKit, and can spotlight or point at parts of the screen. Built with Python (`apps/vix-agent` — LangGraph + Gemini Live / LiveKit Agents) and web client (`apps/web/src/lab-shell` and `packages/screen-map`). Architecture notes: `.kiro/specs/vix-agent/design.md`.
 
 ## Glossary
 - **Vix_Agent**: the Python worker (LiveKit Agents + LangGraph).

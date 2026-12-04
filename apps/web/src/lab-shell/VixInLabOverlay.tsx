@@ -493,8 +493,17 @@ export function collectLiveDomScreenMap(
   mode: 'PRACTICE' | 'GRADED' = 'PRACTICE',
   pointerTarget: VixPointerTarget | null = null
 ) {
-  const regionConfigs: {
-    id: VixTargetRegion;
+  const routePath =
+    typeof window !== 'undefined' ? window.location.pathname : `/lab/${activeLab}`;
+  const lowerRoute = routePath.toLowerCase();
+  const isLabRoute = lowerRoute.startsWith('/lab/');
+  const isResultsRoute =
+    lowerRoute.includes('/results') ||
+    lowerRoute.includes('/submit') ||
+    lowerRoute.includes('/report');
+
+  const labRegionConfigs: {
+    id: string;
     label: string;
     kind: 'panel' | 'instrument' | 'control' | 'apparatus' | 'chart' | 'table';
   }[] = [
@@ -507,32 +516,97 @@ export function collectLiveDomScreenMap(
     { id: 'data-panel', label: 'Readings table & live plot panel', kind: 'table' },
   ];
 
-  const regions = regionConfigs.map((cfg) => {
-    const el =
-      typeof document !== 'undefined'
-        ? document.querySelector(`[data-vix-id="${cfg.id}"]`)
-        : null;
-    const rect = el ? el.getBoundingClientRect() : null;
-    const rawText = el ? (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 140) : '';
-    const summary =
-      mode === 'GRADED' ? rawText.replace(/-?\d+(?:\.\d+)?/g, '[redacted]') : rawText;
+  const resultsRegionConfigs: {
+    id: string;
+    label: string;
+    kind: 'panel' | 'instrument' | 'control' | 'apparatus' | 'chart' | 'table';
+  }[] = [
+    { id: 'results-return-lab', label: 'Return to lab bench button', kind: 'control' },
+    { id: 'results-table', label: 'Results & derived values table', kind: 'table' },
+    { id: 'results-graph', label: 'Full best-fit scatter graph & slope triangle', kind: 'chart' },
+    { id: 'results-slope', label: 'Slope calculation & physical constant box', kind: 'panel' },
+    { id: 'results-precautions', label: 'Precautions & sources of error section', kind: 'panel' },
+  ];
 
-    return {
-      id: cfg.id,
-      label: cfg.label,
-      kind: cfg.kind,
-      bbox: rect
-        ? [
-            Math.round(rect.left),
-            Math.round(rect.top),
-            Math.max(10, Math.round(rect.width)),
-            Math.max(10, Math.round(rect.height)),
-          ]
-        : [0, 0, 300, 200],
-      visible: rect ? rect.width > 0 && rect.height > 0 : true,
-      summary: summary || `${cfg.label} for ${experimentTitle}`,
-    };
-  });
+  const portalRegionConfigs: {
+    id: string;
+    label: string;
+    kind: 'panel' | 'instrument' | 'control' | 'apparatus' | 'chart' | 'table';
+  }[] = [
+    { id: 'site-sidebar', label: 'Vixir navigation sidebar', kind: 'panel' },
+    { id: 'nav-dashboard', label: 'Dashboard link', kind: 'control' },
+    { id: 'nav-labs', label: 'Laboratories hub link', kind: 'control' },
+    { id: 'nav-experiments', label: 'Experiment library link', kind: 'control' },
+    { id: 'nav-encyclopedia', label: 'Apparatus encyclopedia link', kind: 'control' },
+    { id: 'nav-notebook', label: 'Lab notebook & reports link', kind: 'control' },
+    { id: 'site-account', label: 'Student account & API connection status', kind: 'panel' },
+    { id: 'site-main', label: 'Main page content area', kind: 'panel' },
+  ];
+
+  const activeConfigs = isLabRoute
+    ? labRegionConfigs
+    : isResultsRoute
+      ? resultsRegionConfigs
+      : portalRegionConfigs;
+
+  const regions = activeConfigs
+    .map((cfg) => {
+      const el =
+        typeof document !== 'undefined'
+          ? document.querySelector(`[data-vix-part="${cfg.id}"], [data-vix-id="${cfg.id}"]`)
+          : null;
+      const rect = el ? el.getBoundingClientRect() : null;
+      const isVisible = Boolean(rect && rect.width > 0 && rect.height > 0);
+      const rawText = el ? (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 160) : '';
+      const summary =
+        mode === 'GRADED' ? rawText.replace(/-?\d+(?:\.\d+)?/g, '[redacted]') : rawText;
+
+      return {
+        id: cfg.id,
+        label: cfg.label,
+        kind: cfg.kind,
+        bbox: rect
+          ? [
+              Math.round(rect.left),
+              Math.round(rect.top),
+              Math.max(10, Math.round(rect.width)),
+              Math.max(10, Math.round(rect.height)),
+            ]
+          : [0, 0, 0, 0],
+        visible: isVisible,
+        summary: summary || `${cfg.label} on ${experimentTitle}`,
+      };
+    })
+    .filter((r) => r.visible);
+
+  // Extract visible page headings & active view/tab labels so Vix ALWAYS knows the real screen & sub-view!
+  const visibleHeadings: string[] = [];
+  if (typeof document !== 'undefined') {
+    document.querySelectorAll('h1, h2').forEach((h) => {
+      const txt = (h.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt && txt.length <= 90 && visibleHeadings.length < 6) {
+        visibleHeadings.push(txt);
+      }
+    });
+  }
+
+  const screenKind = isLabRoute
+    ? 'lab'
+    : isResultsRoute
+      ? lowerRoute.includes('/results')
+        ? 'results_graph'
+        : 'report'
+      : lowerRoute === '/'
+        ? 'landing'
+        : lowerRoute.startsWith('/auth')
+          ? 'auth'
+          : lowerRoute.startsWith('/labs')
+            ? 'labs_hub'
+            : lowerRoute.startsWith('/apparatus')
+              ? 'encyclopedia'
+              : lowerRoute.startsWith('/library') || lowerRoute.startsWith('/experiments')
+                ? 'library'
+                : 'dashboard';
 
   const screenCodeMap: Record<SubjectLab, string> = {
     physics: 'D1',
@@ -541,37 +615,119 @@ export function collectLiveDomScreenMap(
     electronics: 'D6',
     engineering: 'D7',
   };
+  const screenCode = isLabRoute
+    ? screenCodeMap[activeLab] || 'D1'
+    : isResultsRoute
+      ? 'F1'
+      : screenKind === 'landing'
+        ? 'A1'
+        : screenKind === 'auth'
+          ? 'A2'
+          : 'B1';
 
-  // Compute REAL live readingsCount & recorded parameters from Zustand store and live DOM (NEVER hardcoded!)
-  const routePath =
-    typeof window !== 'undefined' ? window.location.pathname : `/lab/${activeLab}`;
+  // Compute REAL live readingsCount, recorded data & student procedural mistakes/warnings!
   let liveReadingsCount = 0;
   let recordedSummary: string[] = [];
+  const warnings: string[] = [];
+  let sandboxActive = false;
 
-  if (activeLab === 'physics' && routePath.includes('pendulum')) {
-    const storeRows = useLabSessionStore.getState().pendulumRows;
-    liveReadingsCount = storeRows.length;
-    recordedSummary = storeRows.map((r) => `${(r.lengthM * 100).toFixed(1)}cm`);
-  } else if (typeof document !== 'undefined') {
-    const dataPanelEl = document.querySelector('[data-vix-id="data-panel"]');
-    const panelText = dataPanelEl?.textContent || '';
-    const countMatch = panelText.match(/Readings\s*\((\d+)\)/i);
-    if (countMatch) {
-      liveReadingsCount = Number(countMatch[1]);
-    } else if (dataPanelEl) {
-      liveReadingsCount = dataPanelEl.querySelectorAll('tbody tr').length;
+  if (typeof document !== 'undefined') {
+    const bodyText = (document.body?.textContent || '').replace(/\s+/g, ' ');
+    sandboxActive = /VIX LIVE TUTORIAL SANDBOX|VIX WORKED EXAMPLE GRAPH WALKTHROUGH/i.test(bodyText);
+
+    if (isLabRoute && activeLab === 'physics' && lowerRoute.includes('pendulum')) {
+      const storeRows = useLabSessionStore.getState().pendulumRows;
+      liveReadingsCount = storeRows.length;
+      recordedSummary = storeRows.map(
+        (r) => `L=${(r.lengthM * 100).toFixed(0)}cm, T²=${r.periodT2}s²`
+      );
+      if (/Eye:\s*off-level/i.test(bodyText)) {
+        warnings.push('Eye alignment is off-level (parallax error active — align eye level with the scale).');
+      }
+      const angleInput = document.querySelector<HTMLInputElement>(
+        'input[aria-label="Release angle in degrees"]'
+      );
+      const angleVal = angleInput ? Number(angleInput.value) : 0;
+      if (angleVal > 10) {
+        warnings.push(
+          `Release angle θ₀ is ${angleVal}° (exceeds 10° small-angle approximation; reduce to ≤ 10°).`
+        );
+      }
+      const lenSet = new Set(storeRows.map((r) => r.lengthM.toFixed(2)));
+      if (storeRows.length > lenSet.size) {
+        warnings.push('Duplicate pendulum lengths recorded in the readings table.');
+      }
+      if (!sandboxActive && liveReadingsCount > 0 && liveReadingsCount < 5) {
+        warnings.push(`Only ${liveReadingsCount} readings recorded so far (recommend at least 5 distinct lengths).`);
+      }
+    } else if (isLabRoute && activeLab === 'electronics') {
+      const dataPanelEl = document.querySelector('[data-vix-id="data-panel"]');
+      const panelText = dataPanelEl?.textContent || '';
+      const countMatch = panelText.match(/Readings\s*\((\d+)\)/i);
+      liveReadingsCount = countMatch
+        ? Number(countMatch[1])
+        : dataPanelEl?.querySelectorAll('tbody tr').length || 0;
+      if (/Open loop/i.test(bodyText)) {
+        warnings.push('Circuit loop is open/incomplete — wire a closed path from battery + back to battery −.');
+      } else if (/Key open/i.test(bodyText)) {
+        warnings.push('Plug key K is currently open (no current flowing) — close key briefly when reading meters.');
+      }
+      if (!sandboxActive && liveReadingsCount > 0 && liveReadingsCount < 5) {
+        warnings.push(`Only ${liveReadingsCount} V-I readings recorded (vary rheostat Rh for at least 5 points).`);
+      }
+    } else if (isLabRoute && activeLab === 'engineering' && lowerRoute.includes('beam')) {
+      const dataPanelEl = document.querySelector('[data-vix-id="data-panel"]');
+      liveReadingsCount = dataPanelEl?.querySelectorAll('tbody tr').length || 0;
+      if (/plunger stuck|stiction/i.test(bodyText)) {
+        warnings.push('Dial gauge plunger has stiction — tap the bench gently before recording deflection.');
+      }
+      if (liveReadingsCount > 0 && /—/.test(dataPanelEl?.textContent || '')) {
+        warnings.push('Unloading deflections are still missing — record unloading phase to average out hysteresis.');
+      }
+    } else if (isLabRoute && activeLab === 'engineering' && lowerRoute.includes('isometric')) {
+      const accMatch = bodyText.match(/Accuracy:\s*(\d+)%/i);
+      if (accMatch && Number(accMatch[1]) < 80) {
+        warnings.push(
+          `Isometric geometry accuracy is ${accMatch[1]}% — verify all visible HB object edges against the orthographic views.`
+        );
+      }
+    } else if (isResultsRoute) {
+      const storeRows = useLabSessionStore.getState().pendulumRows;
+      liveReadingsCount = storeRows.length;
+      recordedSummary = storeRows.map(
+        (r) => `L=${r.lengthM.toFixed(2)}m -> T²=${r.periodT2}s²`
+      );
+      if (/decimal places/i.test(bodyText)) {
+        warnings.push('Some T² values have inconsistent decimal places (should be 3 d.p.).');
+      }
+      if (!sandboxActive && storeRows.length < 5) {
+        warnings.push(`Only ${storeRows.length} plotted points on graph (WAEC requires at least 5 distinct points).`);
+      }
+    } else {
+      const dataPanelEl = document.querySelector('[data-vix-id="data-panel"]');
+      if (dataPanelEl) {
+        liveReadingsCount = dataPanelEl.querySelectorAll('tbody tr').length;
+      }
     }
   }
 
   return {
     v: 1 as const,
-    screen: screenCodeMap[activeLab] || 'D1',
+    screen: screenCode,
     route: routePath,
     mode,
     experiment: {
-      id: `${activeLab}.practical`,
+      id: isLabRoute ? `${activeLab}.practical` : `site.${screenKind}`,
       title: experimentTitle,
-      step: liveReadingsCount >= 5 ? 'GRAPH' : liveReadingsCount > 0 ? 'READINGS' : 'SETUP',
+      step: isResultsRoute
+        ? 'GRAPH'
+        : isLabRoute
+          ? liveReadingsCount >= 5
+            ? 'GRAPH'
+            : liveReadingsCount > 0
+              ? 'READINGS'
+              : 'SETUP'
+          : 'PORTAL',
     },
     viewport: {
       w: typeof window !== 'undefined' ? window.innerWidth : 1440,
@@ -580,8 +736,13 @@ export function collectLiveDomScreenMap(
     regions,
     pointerTarget,
     sim: {
+      screenKind,
+      isLabRoute,
+      isResultsRoute,
+      sandboxActive,
+      headings: visibleHeadings,
       released: true,
-      warnings: [],
+      warnings,
       readingsCount: liveReadingsCount,
       readingsTarget: 6,
       recordedLengths: recordedSummary,
@@ -1102,6 +1263,12 @@ export function VixSpotlightFloatingCard({
     'nav-grades': 'Grades & Feedback',
     'site-account': 'Your Account & API Sync Status',
     'site-main': 'Main Workspace Area',
+    // Results & Graph Analysis walkthrough anchors
+    'results-table': 'Results & Derived Data Table',
+    'results-graph': 'Full Best-Fit Scatter Graph & Plotted Points',
+    'results-slope': 'Slope Triangle & Physical Constant Calculation',
+    'results-precautions': 'WAEC Precautions & Sources of Error',
+    'results-return-lab': 'Return to Lab Bench for Your Practice',
   };
 
   const findVixGuideElement = (targetId: string): Element | null => {
@@ -1288,7 +1455,21 @@ export function VixSpotlightFloatingCard({
       ['site-account', /\b(account|sign out|connection status|profile)\b/g],
       ['site-main', /\b(main area|center content|cards here|main section)\b/g],
     ];
-    const rules = location.pathname.toLowerCase().startsWith('/lab/') ? labRules : portalRules;
+    const resultsRules: Array<[string, RegExp]> = [
+      ['results-table', /\b(results table|table of results|data table|derived values|decimal places)\b/g],
+      ['results-graph', /\b(scatter graph|best-?fit line|plotted points|x-?axis|y-?axis|on the graph|each plot|each point)\b/g],
+      ['results-slope', /\b(slope|gradient|triangle|vertex a|vertex b|calculation|4 pi squared|resistance|modulus)\b/g],
+      ['results-precautions', /\b(precautions|sources of error|parallax|small angle)\b/g],
+      ['results-return-lab', /\b(back to bench|return to.*lab|your own practice|try it yourself)\b/g],
+    ];
+    const pathnameLower = location.pathname.toLowerCase();
+    const rules = pathnameLower.startsWith('/lab/')
+      ? labRules
+      : pathnameLower.includes('/results') ||
+          pathnameLower.includes('/submit') ||
+          pathnameLower.includes('/report')
+        ? resultsRules
+        : portalRules;
 
     const matches: Array<{ targetId: string; index: number }> = [];
     for (const [tid, pat] of rules) {
@@ -1923,9 +2104,33 @@ export function VixSpotlightFloatingCard({
                 window.dispatchEvent(
                   new CustomEvent('vix:build-setup', { detail: msg.payload || {} })
                 );
+              } else if (msg.method === 'highlightPlotPoint') {
+                moveVixGuideBeacon(
+                  'results-graph',
+                  msg.payload?.label ? String(msg.payload.label) : undefined
+                );
+                window.dispatchEvent(
+                  new CustomEvent('vix:highlight-plot-point', {
+                    detail: {
+                      pointIndex:
+                        typeof msg.payload?.pointIndex === 'number'
+                          ? msg.payload.pointIndex
+                          : Number(msg.payload?.pointIndex ?? -1),
+                      label: msg.payload?.label ? String(msg.payload.label) : undefined,
+                    },
+                  })
+                );
               } else if (msg.method === 'navigate' && msg.payload?.to) {
                 const dest = String(msg.payload.to);
                 if (!dest.includes('/biology')) {
+                  setVixGuideBeacon(null);
+                  if (msg.payload?.clearSandbox) {
+                    window.dispatchEvent(
+                      new CustomEvent('vix:bench-control', {
+                        detail: { action: 'end_tutorial_sandbox', params: {} },
+                      })
+                    );
+                  }
                   // Keep live voice call continuously connected across navigation!
                   navigate(dest);
                 }
@@ -1972,8 +2177,12 @@ export function VixSpotlightFloatingCard({
     };
   }, [voice, lang]);
 
-  // Whenever the student navigates or logs in/out, seamlessly update Vix over the SAME live WebSocket!
+  // Whenever the student navigates or logs in/out, clear old highlights and seamlessly update Vix over the SAME live WebSocket!
   useEffect(() => {
+    setVixGuideBeacon(null);
+    pointedElementRef.current = null;
+    setPointedTarget(null);
+
     const ws = liveWsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     const timer = window.setTimeout(() => {
@@ -1981,7 +2190,7 @@ export function VixSpotlightFloatingCard({
       ws.send(
         JSON.stringify({
           type: 'page_changed',
-          route: location.pathname,
+          route: `${location.pathname}${location.search || ''}`,
           pageTitle: location.pathname.startsWith('/auth')
             ? 'Sign In / Create Account'
             : experimentTitle,
@@ -1990,9 +2199,9 @@ export function VixSpotlightFloatingCard({
           screenMap: collectLiveDomScreenMap(activeLab, experimentTitle, 'PRACTICE'),
         })
       );
-    }, 250);
+    }, 280);
     return () => window.clearTimeout(timer);
-  }, [location.pathname, activeLab, experimentTitle, isAuthenticated, user?.firstName]);
+  }, [location.pathname, location.search, activeLab, experimentTitle, isAuthenticated, user?.firstName]);
 
   // Track live cursor hover across the lab bench
   useEffect(() => {

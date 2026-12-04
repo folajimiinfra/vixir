@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { RotateCcw, RotateCw, Compass } from 'lucide-react';
 import { LabLayout } from '../../lab-shell/LabLayout';
+import { setSandboxGraphDataset } from '../../lib/sandboxDemoBridge';
 
 type MaterialKey = 'steel' | 'brass' | 'aluminium';
 type SpanM = 1.0 | 0.8 | 0.6;
@@ -184,6 +185,7 @@ export function BeamLab() {
   };
 
   const exitBeamTutorialSandbox = () => {
+    setSandboxGraphDataset(null);
     const saved = savedRealBeamRef.current;
     savedRealBeamRef.current = null;
     setTutorialSandbox(null);
@@ -208,7 +210,171 @@ export function BeamLab() {
       if (!detail?.action) return;
       const { action, params = {} } = detail;
 
-      if (action === 'start_tutorial_sandbox') {
+      if (action === 'run_demo_step') {
+        const step = String(params.step || 'setup');
+        const loadByStep: Record<string, { idx: number; masses: number }> = {
+          trial_1: { idx: 0, masses: 2 },
+          trial_2: { idx: 1, masses: 4 },
+          trial_3: { idx: 2, masses: 6 },
+          trial_4: { idx: 3, masses: 8 },
+        };
+
+        if (step === 'setup') {
+          if (!savedRealBeamRef.current) {
+            savedRealBeamRef.current = { material, span, masses, phase, zeroOffset, view };
+          }
+          setTutorialSandbox({
+            title: 'Tutorial Demo: Aluminium Beam (E = 70 GPa, L = 0.800 m)',
+            note: 'Step-by-step Aluminium worked example — your Mild Steel beam readings stay untouched.',
+          });
+          setDemoRows([]);
+          setSandboxGraphDataset(null);
+          setMaterial('aluminium');
+          setSpan(0.8);
+          setMasses(0);
+          setPhase('loading');
+          setZeroOffset(0);
+          setPlungerStuckOffset(0);
+          setLogMsg(
+            'log > [Vix Demo · Step 1 Setup] Loaded Aluminium beam (0.800 m), empty hanger, and zeroed dial gauge bezel.'
+          );
+          return;
+        }
+
+        const spec = loadByStep[step];
+        if (spec) {
+          if (!tutorialSandbox) {
+            if (!savedRealBeamRef.current) {
+              savedRealBeamRef.current = { material, span, masses, phase, zeroOffset, view };
+            }
+            setTutorialSandbox({
+              title: 'Tutorial Demo: Aluminium Beam (E = 70 GPa, L = 0.800 m)',
+              note: 'Step-by-step Aluminium worked example — your Mild Steel beam readings stay untouched.',
+            });
+            setMaterial('aluminium');
+            setSpan(0.8);
+          }
+          setMasses(spec.masses);
+          setPlungerStuckOffset(0);
+          const ePa = 70e9;
+          const inertia = (0.025 * Math.pow(0.004, 3)) / 12;
+          const wN = Number((spec.masses * 0.98).toFixed(2));
+          const deltaMm = Number((((wN * Math.pow(0.8, 3)) / (48 * ePa * inertia)) * 1000).toFixed(2));
+          const nextRow: BeamRow = {
+            id: spec.idx + 1,
+            masses: spec.masses,
+            loadN: wN,
+            deltaLoad: deltaMm,
+            deltaUnload: Number((deltaMm + 0.01).toFixed(2)),
+            meanMm: Number((deltaMm + 0.005).toFixed(3)),
+          };
+
+          setDemoRows((prev) => {
+            const updated = [...prev.filter((r) => r.masses !== spec.masses), nextRow].sort(
+              (a, b) => a.masses - b.masses
+            );
+            if (updated.length >= 2) {
+              setSandboxGraphDataset({
+                lab: 'engineering',
+                returnRoute: '/lab/engineering/beam',
+                returnLabel: 'Beam Deflection Lab',
+                title: 'Aluminium Simply-Supported Beam (0.800 m Span)',
+                subtitle: 'Worked Example Deflection δ against Load W',
+                xLabel: 'Central Load W',
+                yLabel: 'Mid-span Deflection δ',
+                xUnit: 'N',
+                yUnit: 'mm',
+                extraColHeader: 'Masses',
+                xMax: 10.0,
+                yMax: 4.0,
+                formulaNote: 'E = L³ / (48 · I · slope), where slope = Δδ / ΔW',
+                derivedConstantLabel: 'Aluminium Modulus E_demo',
+                derivedConstantValue: '70 GPa (vs Mild Steel 200 GPa)',
+                points: updated.map((b, i) => ({
+                  sn: i + 1,
+                  x: b.loadN,
+                  y: b.meanMm,
+                  xFormatted: b.loadN.toFixed(2),
+                  yFormatted: b.meanMm.toFixed(2),
+                  extraCol: `${b.masses * 100} g`,
+                })),
+              });
+            }
+            return updated;
+          });
+          setLogMsg(
+            `log > [Vix Demo · Load ${spec.idx + 1}/4] Placed ${spec.masses * 100} g (W = ${wN.toFixed(2)} N), tapped bench → mean δ = ${nextRow.meanMm.toFixed(2)} mm.`
+          );
+        }
+      } else if (action === 'run_smooth_worked_example') {
+        if (!savedRealBeamRef.current) {
+          savedRealBeamRef.current = { material, span, masses, phase, zeroOffset, view };
+        }
+        setTutorialSandbox({
+          title: 'Tutorial Demo: Aluminium Beam (E = 70 GPa, L = 0.800 m)',
+          note: 'Smooth 4-load Aluminium worked example — your Mild Steel beam readings stay untouched.',
+        });
+        setDemoRows([]);
+        setMaterial('aluminium');
+        setSpan(0.8);
+        setMasses(0);
+        setPhase('loading');
+        setZeroOffset(0);
+        setPlungerStuckOffset(0);
+
+        const massSteps = [2, 4, 6, 8];
+        const ePa = 70e9;
+        const inertia = (0.025 * Math.pow(0.004, 3)) / 12;
+        const built: BeamRow[] = [];
+        massSteps.forEach((mCnt, idx) => {
+          window.setTimeout(() => {
+            setMasses(mCnt);
+            setPlungerStuckOffset(0);
+            const wN = Number((mCnt * 0.98).toFixed(2));
+            const deltaM = (wN * Math.pow(0.8, 3)) / (48 * ePa * inertia);
+            const deltaMm = Number((deltaM * 1000).toFixed(2));
+            built.push({
+              id: idx + 1,
+              masses: mCnt,
+              loadN: wN,
+              deltaLoad: deltaMm,
+              deltaUnload: Number((deltaMm + 0.01).toFixed(2)),
+              meanMm: Number((deltaMm + 0.005).toFixed(3)),
+            });
+            setDemoRows([...built]);
+            setLogMsg(
+              `log > [Vix Worked Example] Load ${idx + 1}/4: W = ${wN.toFixed(2)} N → mean δ = ${built[idx]!.meanMm.toFixed(2)} mm.`
+            );
+            if (idx === massSteps.length - 1) {
+              setSandboxGraphDataset({
+                lab: 'engineering',
+                returnRoute: '/lab/engineering/beam',
+                returnLabel: 'Beam Deflection Lab',
+                title: 'Aluminium Simply-Supported Beam (0.800 m Span)',
+                subtitle: 'Worked Example Deflection δ against Load W',
+                xLabel: 'Central Load W',
+                yLabel: 'Mid-span Deflection δ',
+                xUnit: 'N',
+                yUnit: 'mm',
+                extraColHeader: 'Masses',
+                xMax: 10.0,
+                yMax: 4.0,
+                formulaNote: 'E = L³ / (48 · I · slope), where slope = Δδ / ΔW',
+                derivedConstantLabel: 'Aluminium Modulus E_demo',
+                derivedConstantValue: '70 GPa (vs Mild Steel 200 GPa)',
+                points: built.map((b) => ({
+                  sn: b.id,
+                  x: b.loadN,
+                  y: b.meanMm,
+                  xFormatted: b.loadN.toFixed(2),
+                  yFormatted: b.meanMm.toFixed(2),
+                  extraCol: `${b.masses * 100} g`,
+                })),
+              });
+            }
+          }, 650 * (idx + 1));
+        });
+      } else if (action === 'start_tutorial_sandbox') {
         if (!savedRealBeamRef.current) {
           savedRealBeamRef.current = { material, span, masses, phase, zeroOffset, view };
         }
