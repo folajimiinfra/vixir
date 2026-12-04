@@ -728,7 +728,7 @@ export function collectLiveDomScreenMap(
       'input, select, button, [data-vix-element], [data-vix-control]'
     );
     for (const el of Array.from(candidates)) {
-      if (visibleControls.length >= 28) break;
+      if (visibleControls.length >= 18) break;
       if (el.closest('[data-vix-overlay="true"]')) continue;
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) continue;
@@ -747,7 +747,7 @@ export function collectLiveDomScreenMap(
         // Look at the closest slider/field wrapper to grab the visible heading (e.g. "Clamp height → length L")
         const wrapper = inp.closest('div, label');
         if (!label && wrapper) {
-          label = (wrapper.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+          label = (wrapper.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 38);
         }
         if (inp.type === 'checkbox') {
           value = inp.checked ? 'on' : 'off';
@@ -759,10 +759,10 @@ export function collectLiveDomScreenMap(
         value = sel.options[sel.selectedIndex]?.text || sel.value;
         if (!label) label = value;
       } else if (!label) {
-        label = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 55);
+        label = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 38);
       }
 
-      label = label.replace(/\s+/g, ' ').trim();
+      label = label.replace(/\s+/g, ' ').trim().slice(0, 38);
       if (!label || label.length < 2) continue;
 
       const regionEl = el.closest('[data-vix-part], [data-vix-id]');
@@ -1423,23 +1423,31 @@ export function VixSpotlightFloatingCard({
     return bestScore >= 2 ? bestEl : null;
   };
 
-  const findVixGuideElement = (targetId: string, controlQuery?: string): Element | null => {
+  const findVixGuideElement = (
+    targetId: string,
+    controlQuery?: string,
+    fallbackRegionId?: string
+  ): Element | null => {
     if (typeof document === 'undefined') return null;
     if (controlQuery) {
       const ctrl = findControlElementByQuery(controlQuery);
       if (ctrl) return ctrl;
     }
-    if (!targetId) return null;
-    if (targetId.startsWith('control:')) {
+    if (targetId && targetId.startsWith('control:')) {
       const ctrl = findControlElementByQuery(targetId.slice('control:'.length));
       if (ctrl) return ctrl;
     }
-    return (
-      document.querySelector(`[data-vix-part="${targetId}"]`) ||
-      document.querySelector(`[data-vix-id="${targetId}"]`) ||
-      document.querySelector(`[data-vix-element="${targetId}"]`) ||
-      findControlElementByQuery(targetId)
+    const candidates = [targetId, fallbackRegionId].filter(
+      (id): id is string => Boolean(id) && !id!.startsWith('control:')
     );
+    for (const id of candidates) {
+      const match =
+        document.querySelector(`[data-vix-part="${id}"]`) ||
+        document.querySelector(`[data-vix-id="${id}"]`) ||
+        document.querySelector(`[data-vix-element="${id}"]`);
+      if (match) return match;
+    }
+    return targetId && !targetId.startsWith('control:') ? findControlElementByQuery(targetId) : null;
   };
 
   const isElementOffscreen = (rect: DOMRect): boolean => {
@@ -1478,32 +1486,35 @@ export function VixSpotlightFloatingCard({
     });
   };
 
-  const moveVixGuideBeacon = (targetId: string, customLabel?: string) => {
-    if (typeof document === 'undefined' || !targetId) return;
+  const moveVixGuideBeacon = (
+    targetId: string,
+    customLabel?: string,
+    fallbackRegionId?: string
+  ) => {
+    if (typeof document === 'undefined' || (!targetId && !fallbackRegionId)) return;
     const isExplicitControl = targetId.startsWith('control:');
-    const controlQuery = isExplicitControl
-      ? targetId.slice('control:'.length)
-      : customLabel && !GUIDE_LABELS[targetId]
-        ? customLabel
-        : undefined;
-    const el = findVixGuideElement(targetId, controlQuery);
+    const controlQuery = isExplicitControl ? targetId.slice('control:'.length) : undefined;
+    const el = findVixGuideElement(targetId, controlQuery, fallbackRegionId);
     if (!el) return;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
+    const resolvedTargetKey = targetId || fallbackRegionId || '';
     const label =
       customLabel ||
-      (isExplicitControl ? targetId.slice('control:'.length) : GUIDE_LABELS[targetId] || targetId);
-    beaconTargetIdRef.current = targetId;
+      (isExplicitControl
+        ? targetId.slice('control:'.length)
+        : GUIDE_LABELS[resolvedTargetKey] || resolvedTargetKey);
+    beaconTargetIdRef.current = resolvedTargetKey;
     clearBeaconScrollTimers();
-    measureAndSetGuideBeacon(targetId, label, el);
+    measureAndSetGuideBeacon(resolvedTargetKey, label, el);
 
     if (isElementOffscreen(rect) && typeof el.scrollIntoView === 'function') {
       el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
       const resync = () => {
-        if (beaconTargetIdRef.current !== targetId) return;
-        const currentEl = findVixGuideElement(targetId, controlQuery);
-        if (currentEl) measureAndSetGuideBeacon(targetId, label, currentEl);
+        if (beaconTargetIdRef.current !== resolvedTargetKey) return;
+        const currentEl = findVixGuideElement(targetId, controlQuery, fallbackRegionId);
+        if (currentEl) measureAndSetGuideBeacon(resolvedTargetKey, label, currentEl);
       };
       beaconScrollTimersRef.current = [
         window.setTimeout(resync, 180),
@@ -1511,9 +1522,16 @@ export function VixSpotlightFloatingCard({
       ];
     }
 
-    const regionKey = targetId.startsWith('top-') ? 'top-bar' : targetId;
+    // Always sync LabLayout's active region ring from the matched element's enclosing [data-vix-id]!
+    const enclosingRegion =
+      el.closest('[data-vix-id]')?.getAttribute('data-vix-id') ||
+      (fallbackRegionId && !fallbackRegionId.startsWith('top-')
+        ? fallbackRegionId
+        : resolvedTargetKey.startsWith('top-')
+          ? 'top-bar'
+          : resolvedTargetKey);
     const idx = VIX_TOUR_STEPS.findIndex(
-      (s) => s.id === regionKey || regionKey.startsWith(s.id)
+      (s) => s.id === enclosingRegion || enclosingRegion.startsWith(s.id)
     );
     if (idx !== -1) onSelectStep(idx);
   };
@@ -1836,24 +1854,32 @@ export function VixSpotlightFloatingCard({
     }
   };
 
-  const scheduleGuideBeaconFromRpc = (targetId: string, customLabel?: string) => {
-    if (!targetId) return;
+  const scheduleGuideBeaconFromRpc = (
+    targetId: string,
+    customLabel?: string,
+    fallbackRegionId?: string
+  ) => {
+    if (!targetId && !fallbackRegionId) return;
     const ctx = playbackCtxRef.current;
     const rpcIdx = turnRpcCountRef.current;
     turnRpcCountRef.current += 1;
 
-    // If audio is already playing, schedule at the end of currently queued audio (right where Vix is about to speak).
-    // If Gemini emitted a burst of spotlight_region RPCs BEFORE audio started, hold the 1st cue for t=0.15s of
-    // audio and space extra burst cues conservatively (4.5s apart) until outputTranscription snaps them to the exact word!
+    // First spotlight in a turn fires IMMEDIATELY so direct questions ("how do I increase length?") feel snappy!
+    // Additional spotlights in the same burst pace cleanly along the audio clock.
+    if (rpcIdx === 0 && !isVixAudioActiveRef.current) {
+      moveVixGuideBeacon(targetId, customLabel, fallbackRegionId);
+      return;
+    }
+
     let triggerAtSec: number;
     if (isVixAudioActiveRef.current && ctx && turnAudioStartTimeRef.current !== null) {
       const queuedOffsetSec = Math.max(0, nextPlayTimeRef.current - turnAudioStartTimeRef.current);
-      triggerAtSec = Math.max(0.15, queuedOffsetSec - 0.15);
+      triggerAtSec = Math.max(0.1, queuedOffsetSec - 0.15);
     } else {
-      triggerAtSec = rpcIdx === 0 ? 0.15 : rpcIdx * 4.5;
+      triggerAtSec = rpcIdx * 3.8;
     }
 
-    enqueueAudioSyncedBeacon(targetId, customLabel, triggerAtSec, 'rpc');
+    enqueueAudioSyncedBeacon(targetId || fallbackRegionId || '', customLabel, triggerAtSec, 'rpc');
   };
 
   const clearSilenceTimers = () => {
@@ -2279,16 +2305,17 @@ export function VixSpotlightFloatingCard({
               }
             } else if (msg.type === 'rpc') {
               if (msg.method === 'spotlight' || msg.method === 'pointAt') {
+                const regionId = String(
+                  msg.payload?.regionId || msg.payload?.elementId || ''
+                ).trim();
                 const controlQuery = msg.payload?.controlQuery
                   ? String(msg.payload.controlQuery).trim()
                   : '';
-                const targetId = controlQuery
-                  ? `control:${controlQuery}`
-                  : String(msg.payload?.regionId || msg.payload?.elementId || '');
+                const targetId = controlQuery ? `control:${controlQuery}` : regionId;
                 const customLbl = msg.payload?.label
                   ? String(msg.payload.label)
                   : controlQuery || undefined;
-                scheduleGuideBeaconFromRpc(targetId, customLbl);
+                scheduleGuideBeaconFromRpc(targetId, customLbl, regionId || undefined);
               } else if (msg.method === 'buildSetup') {
                 window.dispatchEvent(
                   new CustomEvent('vix:build-setup', { detail: msg.payload || {} })
@@ -2536,12 +2563,12 @@ export function VixSpotlightFloatingCard({
         >
           <div
             style={{
-              left: Math.max(2, vixGuideBeacon.left - 3),
-              top: Math.max(2, vixGuideBeacon.top - 3),
-              width: vixGuideBeacon.width + 6,
-              height: vixGuideBeacon.height + 6,
+              left: Math.max(2, vixGuideBeacon.left - 4),
+              top: Math.max(2, vixGuideBeacon.top - 4),
+              width: vixGuideBeacon.width + 8,
+              height: vixGuideBeacon.height + 8,
             }}
-            className="fixed rounded-xl border-2 border-[#F97316] bg-[#F97316]/8 shadow-[0_0_28px_rgba(249,115,22,0.55)] transition-all duration-300 ease-out"
+            className="fixed rounded-xl border-[3px] border-[#F97316] bg-[#F97316]/15 shadow-[0_0_36px_rgba(249,115,22,0.75)] transition-all duration-300 ease-out"
           />
           {(() => {
             const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
