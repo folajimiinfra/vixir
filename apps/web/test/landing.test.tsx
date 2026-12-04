@@ -237,19 +237,18 @@ describe('Lab Workspaces & Core Screens', () => {
     ).toBeInTheDocument();
   });
 
-  it('cycles the 5-lab calculation carousel on Auth and opens custom lab context menu on right-click in OhmsLawLab', () => {
+  it('renders the clean A2 Auth layout with form validation and opens custom lab context menu in OhmsLawLab', () => {
     const { unmount } = render(
       <MemoryRouter>
         <Auth />
       </MemoryRouter>
     );
 
-    expect(
-      screen.getByText(/Simple Pendulum — Determination of Acceleration Due to Gravity g/i)
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Your lab bench is ready\./i)).toBeInTheDocument();
+    expect(screen.getByText(/Open a practice lab/i)).toBeInTheDocument();
 
     // Verify Sign in form validation rejects invalid email/matric ("jj") and short password ("12")
-    fireEvent.change(screen.getByLabelText(/Email or matric \/ admission number/i), {
+    fireEvent.change(screen.getByLabelText(/Email or matric number/i), {
       target: { value: 'jj' },
     });
     fireEvent.change(screen.getByLabelText(/^Password$/i), {
