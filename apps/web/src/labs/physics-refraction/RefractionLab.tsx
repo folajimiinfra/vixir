@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { LabLayout } from '../../lab-shell/LabLayout';
+import { setSandboxGraphDataset } from '../../lib/sandboxDemoBridge';
 
 interface RefractionReading {
   id: number;
@@ -36,6 +37,16 @@ export function RefractionLab() {
   const [showProtractor, setShowProtractor] = useState(true);
   const [showLaserRay, setShowLaserRay] = useState(true);
   const [readings, setReadings] = useState<RefractionReading[]>(INITIAL_READINGS);
+  const [tutorialSandbox, setTutorialSandbox] = useState<{ title: string; note: string } | null>(
+    null
+  );
+  const [demoReadings, setDemoReadings] = useState<RefractionReading[]>([]);
+  const savedRealRef = useRef<{
+    materialKey: 'crown' | 'flint' | 'perspex';
+    iDeg: number;
+    pinAlignmentOffsetDeg: number;
+  } | null>(null);
+  const activeReadings = tutorialSandbox ? demoReadings : readings;
   const [logMsg, setLogMsg] = useState(
     'log > Glass block outline ABCD traced on drawing sheet. Pins P₁ and P₂ placed along incident ray at i = 50°.'
   );
@@ -92,7 +103,7 @@ export function RefractionLab() {
     const sinR = Number(Math.sin(measuredRRad).toFixed(3));
     const nCalc = Number((sinI / Math.max(0.05, sinR)).toFixed(3));
     const next: RefractionReading = {
-      id: readings.length + 1,
+      id: activeReadings.length + 1,
       iDeg,
       rDeg: measuredRDeg,
       sinI,
@@ -100,14 +111,137 @@ export function RefractionLab() {
       nCalc,
       dispCm: Number(lateralDispCm.toFixed(2)),
     };
-    setReadings((prev) => [...prev, next]);
+    if (tutorialSandbox) {
+      setDemoReadings((prev) => [...prev, next]);
+    } else {
+      setReadings((prev) => [...prev, next]);
+    }
     setLogMsg(
-      `log > Recorded trial #${next.id}: i = ${iDeg}°, r = ${measuredRDeg.toFixed(1)}°, sin i / sin r = ${nCalc.toFixed(3)}.`
+      `log > ${tutorialSandbox ? '[Vix Demo] ' : ''}Recorded Snell’s law reading #${next.id}: i = ${iDeg}°, r = ${measuredRDeg}°, sin i / sin r = ${nCalc.toFixed(3)}.`
     );
   };
 
+  const exitRefractionSandbox = () => {
+    setSandboxGraphDataset(null);
+    const saved = savedRealRef.current;
+    savedRealRef.current = null;
+    setTutorialSandbox(null);
+    setDemoReadings([]);
+    if (saved) {
+      setMaterialKey(saved.materialKey);
+      setIDeg(saved.iDeg);
+      setPinAlignmentOffsetDeg(saved.pinAlignmentOffsetDeg);
+    }
+    setLogMsg('log > Exited Refraction Tutorial Sandbox and restored your real glass block.');
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onBenchControl = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ action: string; params?: Record<string, unknown> }>).detail;
+      if (!detail?.action) return;
+      const { action, params = {} } = detail;
+
+      const ensureSandbox = () => {
+        if (!savedRealRef.current) {
+          savedRealRef.current = { materialKey, iDeg, pinAlignmentOffsetDeg };
+        }
+        setTutorialSandbox({
+          title: 'Tutorial Demo: Dense Flint Glass Block (n = 1.62)',
+          note: 'Uses Dense Flint glass (n = 1.62) so your Crown glass (1.50) practical readings stay untouched.',
+        });
+      };
+
+      if (action === 'end_tutorial_sandbox') {
+        exitRefractionSandbox();
+      } else if (
+        action === 'start_tutorial_sandbox' ||
+        (action === 'run_demo_step' && String(params.step || 'setup') === 'setup')
+      ) {
+        ensureSandbox();
+        setDemoReadings([]);
+        setSandboxGraphDataset(null);
+        setMaterialKey('flint');
+        setPinAlignmentOffsetDeg(0);
+        setShowProtractor(true);
+        setShowLaserRay(true);
+        setIDeg(20);
+        setLogMsg('log > [Vix Demo · Step 1 Setup] Mounted Dense Flint glass block (n = 1.62), aligned optical pins P₁–P₄ with zero parallax at i = 20°.');
+      } else if (action === 'run_demo_step') {
+        const angles: Record<string, { idx: number; deg: number }> = {
+          trial_1: { idx: 0, deg: 20 },
+          trial_2: { idx: 1, deg: 35 },
+          trial_3: { idx: 2, deg: 50 },
+          trial_4: { idx: 3, deg: 65 },
+        };
+        const spec = angles[String(params.step || 'trial_1')];
+        if (spec) {
+          ensureSandbox();
+          setMaterialKey('flint');
+          setPinAlignmentOffsetDeg(0);
+          setIDeg(spec.deg);
+          const radI = (spec.deg * Math.PI) / 180;
+          const sinI = Number(Math.sin(radI).toFixed(3));
+          const sinR = Number((Math.sin(radI) / 1.62).toFixed(3));
+          const rDegVal = Number(((Math.asin(sinR) * 180) / Math.PI).toFixed(1));
+          const nVal = Number((sinI / Math.max(0.05, sinR)).toFixed(3));
+          const disp = Number(
+            ((blockWidthCm * Math.sin(radI - Math.asin(sinR))) / Math.cos(Math.asin(sinR))).toFixed(2)
+          );
+          const nextRow: RefractionReading = {
+            id: spec.idx + 1,
+            iDeg: spec.deg,
+            rDeg: rDegVal,
+            sinI,
+            sinR,
+            nCalc: nVal,
+            dispCm: disp,
+          };
+          setDemoReadings((prev) => {
+            const updated = [...prev.filter((r) => r.iDeg !== spec.deg), nextRow].sort(
+              (a, b) => a.iDeg - b.iDeg
+            );
+            if (updated.length >= 2) {
+              setSandboxGraphDataset({
+                lab: 'physics',
+                returnRoute: '/lab/physics/refraction',
+                returnLabel: 'Refraction Lab',
+                title: 'Snell’s Law — Dense Flint Glass (Analogous Worked Example)',
+                subtitle: 'Graph of sin i against sin r (n = 1.62)',
+                xLabel: 'sin r',
+                yLabel: 'sin i',
+                xUnit: '',
+                yUnit: '',
+                extraColHeader: 'Angle i',
+                xMax: 0.7,
+                yMax: 1.0,
+                formulaNote: 'Snell’s Law: n = sin i / sin r = slope of sin i vs sin r',
+                derivedConstantLabel: 'Flint Glass Refractive Index n',
+                derivedConstantValue: '1.62',
+                points: updated.map((b, i) => ({
+                  sn: i + 1,
+                  x: b.sinR,
+                  y: b.sinI,
+                  xFormatted: b.sinR.toFixed(3),
+                  yFormatted: b.sinI.toFixed(3),
+                  extraCol: `${b.iDeg}°`,
+                })),
+              });
+            }
+            return updated;
+          });
+          setLogMsg(
+            `log > [Vix Demo · Trial ${spec.idx + 1}/4] i = ${spec.deg}° → r = ${rDegVal}° (sin i = ${sinI.toFixed(3)}, sin r = ${sinR.toFixed(3)}, n = ${nVal.toFixed(2)}).`
+          );
+        }
+      }
+    };
+    window.addEventListener('vix:bench-control', onBenchControl);
+    return () => window.removeEventListener('vix:bench-control', onBenchControl);
+  });
+
   const meanN =
-    readings.reduce((acc, r) => acc + r.nCalc, 0) / Math.max(1, readings.length);
+    activeReadings.reduce((acc, r) => acc + r.nCalc, 0) / Math.max(1, activeReadings.length);
 
   return (
     <LabLayout
@@ -328,7 +462,7 @@ export function RefractionLab() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1E2A42]">
-                  {readings.map((r) => (
+                  {activeReadings.map((r) => (
                     <tr key={r.id}>
                       <td className="py-1.5 px-2 text-white">{r.iDeg.toFixed(0)}</td>
                       <td className="py-1.5 px-2 text-[#C9D3E6]">{r.rDeg.toFixed(1)}</td>
@@ -380,7 +514,7 @@ export function RefractionLab() {
                 strokeDasharray="3 3"
               />
 
-              {readings.map((r) => {
+              {activeReadings.map((r) => {
                 const cx = 32 + r.sinR * 200;
                 const cy = 142 - r.sinI * 120;
                 return (
@@ -400,6 +534,23 @@ export function RefractionLab() {
         </div>
       }
     >
+      {tutorialSandbox && (
+        <div className="mb-2 px-4 py-2.5 rounded-xl bg-[#0F2942] border border-[#38BDF8] flex flex-wrap items-center justify-between gap-2 text-xs z-20">
+          <div>
+            <span className="font-mono font-bold text-[#38BDF8] mr-2">VIX LIVE TUTORIAL SANDBOX</span>
+            <span className="text-white font-semibold">{tutorialSandbox.title}</span>
+            <span className="text-[#93C5FD] ml-2">({tutorialSandbox.note})</span>
+          </div>
+          <button
+            type="button"
+            onClick={exitRefractionSandbox}
+            className="px-3 py-1 rounded-lg bg-[#38BDF8] hover:bg-[#0EA5E9] text-[#0B1220] font-bold text-[11px] cursor-pointer shrink-0"
+          >
+            Exit Demo &amp; Restore My Bench
+          </button>
+        </div>
+      )}
+
       {/* Top Floating Readout */}
       <div className="flex flex-wrap items-center justify-between gap-2 z-10">
         <div className="px-3 py-1.5 rounded-xl bg-[#121A2B]/90 border border-[#22304A] font-mono text-xs text-[#E6EBF5]">

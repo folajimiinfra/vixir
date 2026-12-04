@@ -711,6 +711,104 @@ export function collectLiveDomScreenMap(
     }
   }
 
+  // Live full-screen interactive control inventory so Vix knows the EXACT label, region, screen side, and value of every control!
+  const visibleControls: Array<{
+    label: string;
+    kind: string;
+    region: string;
+    side: string;
+    value?: string;
+  }> = [];
+
+  if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+    const vw = Math.max(1, window.innerWidth);
+    const vh = Math.max(1, window.innerHeight);
+    const seenKeys = new Set<string>();
+    const candidates = document.querySelectorAll(
+      'input, select, button, [data-vix-element], [data-vix-control]'
+    );
+    for (const el of Array.from(candidates)) {
+      if (visibleControls.length >= 28) break;
+      if (el.closest('[data-vix-overlay="true"]')) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+
+      const tag = el.tagName.toLowerCase();
+      let label =
+        el.getAttribute('data-vix-element') ||
+        el.getAttribute('aria-label') ||
+        el.getAttribute('title') ||
+        '';
+      let value: string | undefined;
+
+      if (tag === 'input') {
+        const inp = el as HTMLInputElement;
+        if (inp.type === 'hidden') continue;
+        // Look at the closest slider/field wrapper to grab the visible heading (e.g. "Clamp height → length L")
+        const wrapper = inp.closest('div, label');
+        if (!label && wrapper) {
+          label = (wrapper.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+        }
+        if (inp.type === 'checkbox') {
+          value = inp.checked ? 'on' : 'off';
+        } else if (inp.value) {
+          value = inp.value;
+        }
+      } else if (tag === 'select') {
+        const sel = el as HTMLSelectElement;
+        value = sel.options[sel.selectedIndex]?.text || sel.value;
+        if (!label) label = value;
+      } else if (!label) {
+        label = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 55);
+      }
+
+      label = label.replace(/\s+/g, ' ').trim();
+      if (!label || label.length < 2) continue;
+
+      const regionEl = el.closest('[data-vix-part], [data-vix-id]');
+      const region =
+        regionEl?.getAttribute('data-vix-part') ||
+        regionEl?.getAttribute('data-vix-id') ||
+        'page';
+
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const side =
+        cy < 72
+          ? 'top'
+          : cy > vh * 0.68
+            ? 'bottom'
+            : cx < vw * 0.28
+              ? 'left'
+              : cx > vw * 0.72
+                ? 'right'
+                : 'center';
+
+      const dedupKey = `${region}:${label.toLowerCase()}`;
+      if (seenKeys.has(dedupKey)) continue;
+      seenKeys.add(dedupKey);
+
+      const kind =
+        tag === 'input'
+          ? (el as HTMLInputElement).type === 'range'
+            ? 'slider'
+            : (el as HTMLInputElement).type || 'input'
+          : tag === 'select'
+            ? 'dropdown'
+            : tag === 'button'
+              ? 'button'
+              : 'element';
+
+      visibleControls.push({
+        label,
+        kind,
+        region,
+        side,
+        ...(value && mode !== 'GRADED' ? { value } : {}),
+      });
+    }
+  }
+
   return {
     v: 1 as const,
     screen: screenCode,
@@ -741,6 +839,7 @@ export function collectLiveDomScreenMap(
       isResultsRoute,
       sandboxActive,
       headings: visibleHeadings,
+      visibleControls,
       released: true,
       warnings,
       readingsCount: liveReadingsCount,
@@ -1271,11 +1370,75 @@ export function VixSpotlightFloatingCard({
     'results-return-lab': 'Return to Lab Bench for Your Practice',
   };
 
-  const findVixGuideElement = (targetId: string): Element | null => {
-    if (typeof document === 'undefined' || !targetId) return null;
+  const findControlElementByQuery = (query: string): Element | null => {
+    if (typeof document === 'undefined' || !query.trim()) return null;
+    const tokens = query
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]+/g, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 2);
+    if (tokens.length === 0) return null;
+
+    const candidates = document.querySelectorAll(
+      'input, select, button, [data-vix-element], [data-vix-control]'
+    );
+    let bestEl: Element | null = null;
+    let bestScore = 0;
+
+    for (const el of Array.from(candidates)) {
+      if (el.closest('[data-vix-overlay="true"]')) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+
+      const tag = el.tagName.toLowerCase();
+      const wrapper = tag === 'input' ? el.closest('div, label') : null;
+      const wrapperRect = wrapper?.getBoundingClientRect();
+      const useWrapper =
+        wrapper &&
+        wrapperRect &&
+        wrapperRect.width > 0 &&
+        wrapperRect.width <= 460 &&
+        wrapperRect.height > 0 &&
+        wrapperRect.height <= 140;
+
+      const hay = [
+        el.getAttribute('data-vix-element') || '',
+        el.getAttribute('aria-label') || '',
+        el.getAttribute('title') || '',
+        (el.textContent || '').slice(0, 80),
+        useWrapper ? (wrapper!.textContent || '').slice(0, 100) : '',
+      ]
+        .join(' ')
+        .toLowerCase();
+
+      let score = 0;
+      for (const tok of tokens) {
+        if (hay.includes(tok)) score += tok.length >= 4 ? 2 : 1;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestEl = useWrapper ? wrapper! : el;
+      }
+    }
+    return bestScore >= 2 ? bestEl : null;
+  };
+
+  const findVixGuideElement = (targetId: string, controlQuery?: string): Element | null => {
+    if (typeof document === 'undefined') return null;
+    if (controlQuery) {
+      const ctrl = findControlElementByQuery(controlQuery);
+      if (ctrl) return ctrl;
+    }
+    if (!targetId) return null;
+    if (targetId.startsWith('control:')) {
+      const ctrl = findControlElementByQuery(targetId.slice('control:'.length));
+      if (ctrl) return ctrl;
+    }
     return (
       document.querySelector(`[data-vix-part="${targetId}"]`) ||
-      document.querySelector(`[data-vix-id="${targetId}"]`)
+      document.querySelector(`[data-vix-id="${targetId}"]`) ||
+      document.querySelector(`[data-vix-element="${targetId}"]`) ||
+      findControlElementByQuery(targetId)
     );
   };
 
@@ -1317,12 +1480,20 @@ export function VixSpotlightFloatingCard({
 
   const moveVixGuideBeacon = (targetId: string, customLabel?: string) => {
     if (typeof document === 'undefined' || !targetId) return;
-    const el = findVixGuideElement(targetId);
+    const isExplicitControl = targetId.startsWith('control:');
+    const controlQuery = isExplicitControl
+      ? targetId.slice('control:'.length)
+      : customLabel && !GUIDE_LABELS[targetId]
+        ? customLabel
+        : undefined;
+    const el = findVixGuideElement(targetId, controlQuery);
     if (!el) return;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
-    const label = customLabel || GUIDE_LABELS[targetId] || targetId;
+    const label =
+      customLabel ||
+      (isExplicitControl ? targetId.slice('control:'.length) : GUIDE_LABELS[targetId] || targetId);
     beaconTargetIdRef.current = targetId;
     clearBeaconScrollTimers();
     measureAndSetGuideBeacon(targetId, label, el);
@@ -1331,7 +1502,7 @@ export function VixSpotlightFloatingCard({
       el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
       const resync = () => {
         if (beaconTargetIdRef.current !== targetId) return;
-        const currentEl = findVixGuideElement(targetId);
+        const currentEl = findVixGuideElement(targetId, controlQuery);
         if (currentEl) measureAndSetGuideBeacon(targetId, label, currentEl);
       };
       beaconScrollTimersRef.current = [
@@ -1431,6 +1602,19 @@ export function VixSpotlightFloatingCard({
     turnTranscriptLengthRef.current = Math.max(turnTranscriptLengthRef.current, spoken.length);
     const lower = spoken.toLowerCase();
     const labRules: Array<[string, RegExp]> = [
+      // Specific per-control spotlight rules first (frames exact slider/button on screen!)
+      ['control:Clamp height length', /\b(clamp height|length slider|increase the length|change the length|adjust the length|string length slider)\b/g],
+      ['control:Release angle', /\b(release angle|angle slider|pull back angle)\b/g],
+      ['control:Eye level', /\b(eye level toggle|eye:? level with scale|parallax toggle)\b/g],
+      ['control:Record reading', /\b(record reading button|click record reading|record deflection)\b/g],
+      ['control:Stopwatch', /\b(start stopwatch|stop stopwatch|manual stopwatch)\b/g],
+      ['control:rheostat', /\b(rheostat slider|sliding rheostat|adjust.*resistance|variable resistor)\b/g],
+      ['control:plug key', /\b(plug key|close.*key|open.*key)\b/g],
+      ['control:Zero gauge', /\b(zero gauge|zero the dial|bezel)\b/g],
+      ['control:Tap bench', /\b(tap bench|tap the bench)\b/g],
+      ['control:Box-in 2H Crate', /\b(box-?in 2h crate|2h construction crate)\b/g],
+      ['control:Check Accuracy', /\b(check accuracy button)\b/g],
+      // Region-level tour anchors
       ['top-back', /\b(back arrow|back button|return to laboratories|left arrow)\b/g],
       ['top-title', /\b(experiment title|practical title|practical dropdown|dropdown|switch practical)\b/g],
       ['top-labs', /\b(lab switcher|discipline switcher|switch between physics|biology is coming soon)\b/g],
@@ -1439,7 +1623,7 @@ export function VixSpotlightFloatingCard({
       ['tool-rail', /\b(tool rail|far left|five icons|column of five|vernier ruler|magnifier|loupe|bench tools)\b/g],
       ['apparatus-tray', /\b(apparatus tray|rig setup|equipment list|simulation seed|conditions|left panel)\b/g],
       ['bench', /\b(in the center|center is the bench|center bench|main bench|the bench|pendulum bench|circuit canvas|center canvas|interactive bench|beam rig|middle of the screen)\b/g],
-      ['instrument-dock', /\b(instrument dock|bottom controls|slider|stopwatch|record reading|record deflection|bottom dock|ammeter.*voltmeter|load on hanger|dial gauge|zero gauge)\b/g],
+      ['instrument-dock', /\b(instrument dock|bottom controls|bottom dock|ammeter.*voltmeter|load on hanger|dial gauge)\b/g],
       ['event-log', /\b(event log|log strip|timestamped log|bottom log)\b/g],
       ['data-panel', /\b(readings table|load.?deflection table|data panel|live graph|live preview|right panel|right side|notebook tab)\b/g],
     ];
@@ -2095,10 +2279,15 @@ export function VixSpotlightFloatingCard({
               }
             } else if (msg.type === 'rpc') {
               if (msg.method === 'spotlight' || msg.method === 'pointAt') {
-                const targetId = String(
-                  msg.payload?.regionId || msg.payload?.elementId || ''
-                );
-                const customLbl = msg.payload?.label ? String(msg.payload.label) : undefined;
+                const controlQuery = msg.payload?.controlQuery
+                  ? String(msg.payload.controlQuery).trim()
+                  : '';
+                const targetId = controlQuery
+                  ? `control:${controlQuery}`
+                  : String(msg.payload?.regionId || msg.payload?.elementId || '');
+                const customLbl = msg.payload?.label
+                  ? String(msg.payload.label)
+                  : controlQuery || undefined;
                 scheduleGuideBeaconFromRpc(targetId, customLbl);
               } else if (msg.method === 'buildSetup') {
                 window.dispatchEvent(
@@ -2443,6 +2632,7 @@ export function VixSpotlightFloatingCard({
       )}
 
       <aside
+        data-vix-overlay="true"
         aria-label="Vix live in-lab guide"
         className="fixed bottom-5 right-5 w-[calc(100%-2.5rem)] max-w-[415px] bg-[#0D1526]/95 backdrop-blur-md border border-[#F97316]/60 rounded-2xl p-5 shadow-[0_24px_60px_rgba(0,0,0,0.75)] space-y-3.5 z-40"
       >

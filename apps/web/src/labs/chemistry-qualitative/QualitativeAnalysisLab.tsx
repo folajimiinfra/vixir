@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { LabLayout } from '../../lab-shell/LabLayout';
 
@@ -288,6 +288,12 @@ export function QualitativeAnalysisLab() {
   const [activeReagent, setActiveReagent] = useState<ReagentId>('nh3_excess');
   const [litmusPlaced, setLitmusPlaced] = useState(true);
   const [records, setRecords] = useState<RecordedObservation[]>([]);
+  const [tutorialSandbox, setTutorialSandbox] = useState<{ title: string; note: string } | null>(
+    null
+  );
+  const [demoRecords, setDemoRecords] = useState<RecordedObservation[]>([]);
+  const savedRealRef = useRef<{ sampleId: SaltId; activeReagent: ReagentId } | null>(null);
+  const activeRecords = tutorialSandbox ? demoRecords : records;
   const [logMsg, setLogMsg] = useState(
     'log > Added excess NH₃(aq) to Sample C portion — pale blue ppt dissolved to form a deep royal-blue solution.'
   );
@@ -298,15 +304,95 @@ export function QualitativeAnalysisLab() {
 
   const handleRecordEntry = () => {
     const next: RecordedObservation = {
-      id: records.length + 1,
+      id: activeRecords.length + 1,
       sampleId,
       test: `${sampleId}(aq) ${reagentObj.label}`,
       observation: reaction.observation,
       inference: reaction.inference,
     };
-    setRecords((prev) => [...prev, next]);
-    setLogMsg(`log > Logged Test / Observation / Inference #${next.id} for Sample ${sampleId}.`);
+    if (tutorialSandbox) {
+      setDemoRecords((prev) => [...prev, next]);
+    } else {
+      setRecords((prev) => [...prev, next]);
+    }
+    setLogMsg(
+      `log > ${tutorialSandbox ? '[Vix Demo] ' : ''}Logged Test / Observation / Inference #${next.id} for Sample ${sampleId}.`
+    );
   };
+
+  const exitQualSandbox = () => {
+    const saved = savedRealRef.current;
+    savedRealRef.current = null;
+    setTutorialSandbox(null);
+    setDemoRecords([]);
+    if (saved) {
+      setSampleId(saved.sampleId);
+      setActiveReagent(saved.activeReagent);
+    }
+    setLogMsg('log > Exited Qualitative Analysis Tutorial Sandbox and restored your specimen.');
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onBenchControl = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ action: string; params?: Record<string, unknown> }>).detail;
+      if (!detail?.action) return;
+      const { action, params = {} } = detail;
+
+      const ensureSandbox = () => {
+        if (!savedRealRef.current) {
+          savedRealRef.current = { sampleId, activeReagent };
+        }
+        setTutorialSandbox({
+          title: 'Tutorial Demo: Sample D — Iron(II) Sulphate (FeSO₄ · 7H₂O)',
+          note: 'Uses Sample D so you can practice identifying Sample C (CuSO₄) yourself.',
+        });
+      };
+
+      if (action === 'end_tutorial_sandbox') {
+        exitQualSandbox();
+      } else if (
+        action === 'start_tutorial_sandbox' ||
+        (action === 'run_demo_step' && String(params.step || 'setup') === 'setup')
+      ) {
+        ensureSandbox();
+        setDemoRecords([]);
+        setSampleId('D');
+        setActiveReagent('naoh_drop');
+        setLitmusPlaced(true);
+        setLogMsg('log > [Vix Demo · Step 1 Setup] Dissolved Sample D (pale green crystals) in distilled water ready for systematic cation & anion tests.');
+      } else if (action === 'run_demo_step') {
+        const reagentByStep: Record<string, ReagentId> = {
+          trial_1: 'naoh_drop',
+          trial_2: 'naoh_excess',
+          trial_3: 'bacl2_hcl',
+          trial_4: 'heat_dry',
+        };
+        const rId = reagentByStep[String(params.step || 'trial_1')];
+        if (rId) {
+          ensureSandbox();
+          setSampleId('D');
+          setActiveReagent(rId);
+          const demoSample = SALT_SAMPLES.D;
+          const rx = demoSample.reactions[rId];
+          const rObj = REAGENTS.find((r) => r.id === rId) ?? REAGENTS[0]!;
+          setDemoRecords((prev) => [
+            ...prev.filter((item) => !item.test.includes(rObj.label)),
+            {
+              id: prev.length + 1,
+              sampleId: 'D',
+              test: `D(aq) ${rObj.label}`,
+              observation: rx.observation,
+              inference: rx.inference,
+            },
+          ]);
+          setLogMsg(`log > [Vix Demo] Sample D ${rObj.label} → ${rx.observation} (${rx.inference})`);
+        }
+      }
+    };
+    window.addEventListener('vix:bench-control', onBenchControl);
+    return () => window.removeEventListener('vix:bench-control', onBenchControl);
+  });
 
   return (
     <LabLayout
@@ -433,7 +519,7 @@ export function QualitativeAnalysisLab() {
             </div>
 
             <div className="space-y-2.5 max-h-[430px] overflow-y-auto pr-1">
-              {records.map((rec) => (
+              {activeRecords.map((rec) => (
                 <div
                   key={rec.id}
                   className="bg-[#121A2B] border border-[#22304A] rounded-xl p-3 text-xs space-y-1.5"
@@ -455,6 +541,23 @@ export function QualitativeAnalysisLab() {
         </div>
       }
     >
+      {tutorialSandbox && (
+        <div className="mb-2 px-4 py-2.5 rounded-xl bg-[#0F2942] border border-[#38BDF8] flex flex-wrap items-center justify-between gap-2 text-xs z-20">
+          <div>
+            <span className="font-mono font-bold text-[#38BDF8] mr-2">VIX LIVE TUTORIAL SANDBOX</span>
+            <span className="text-white font-semibold">{tutorialSandbox.title}</span>
+            <span className="text-[#93C5FD] ml-2">({tutorialSandbox.note})</span>
+          </div>
+          <button
+            type="button"
+            onClick={exitQualSandbox}
+            className="px-3 py-1 rounded-lg bg-[#38BDF8] hover:bg-[#0EA5E9] text-[#0B1220] font-bold text-[11px] cursor-pointer shrink-0"
+          >
+            Exit Demo &amp; Restore My Bench
+          </button>
+        </div>
+      )}
+
       {/* Top Floating Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 z-10">
         <div className="px-3 py-1.5 rounded-xl bg-[#121A2B]/90 border border-[#22304A] font-mono text-xs text-[#E6EBF5]">
