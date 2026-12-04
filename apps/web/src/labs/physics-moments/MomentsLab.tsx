@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { LabLayout } from '../../lab-shell/LabLayout';
+import { setSandboxGraphDataset } from '../../lib/sandboxDemoBridge';
 
 interface MomentsReading {
   id: number;
@@ -19,12 +20,23 @@ export function MomentsLab() {
   const [d1Cm, setD1Cm] = useState(35.0); // Distance of known mass M1 from pivot (left arm)
   const [d2Cm, setD2Cm] = useState(26.9); // Distance of unknown mass X from pivot (right arm)
   const [readings, setReadings] = useState<MomentsReading[]>(INITIAL_MOMENTS_READINGS);
+  const [tutorialSandbox, setTutorialSandbox] = useState<{ title: string; note: string } | null>(
+    null
+  );
+  const [demoReadings, setDemoReadings] = useState<MomentsReading[]>([]);
+  const savedRealRef = useRef<{
+    pivotCm: number;
+    knownMassG: 50 | 100 | 150;
+    d1Cm: number;
+    d2Cm: number;
+  } | null>(null);
+  const activeReadings = tutorialSandbox ? demoReadings : readings;
   const [logMsg, setLogMsg] = useState(
     'log > Metre rule balanced horizontally on knife-edge at G = 50.0 cm before suspending masses.'
   );
 
-  // True unknown mass X = 65.0 g, metre rule mass = 110.0 g acting at 50.0 cm
-  const trueUnknownMassG = 65.0;
+  // Graded unknown X = 65.0 g; analogous sandbox unknown X_demo = 80.0 g
+  const trueUnknownMassG = tutorialSandbox ? 80.0 : 65.0;
   const ruleMassG = 110.0;
   const ruleCgCm = 50.0;
 
@@ -53,20 +65,135 @@ export function MomentsLab() {
   const handleRecordReading = () => {
     const calcUnknownG = Number(((knownMassG * d1Cm) / Math.max(1, d2Cm)).toFixed(1));
     const next: MomentsReading = {
-      id: readings.length + 1,
+      id: activeReadings.length + 1,
       knownMassG,
       d1Cm,
       d2Cm,
       calcUnknownG,
     };
-    setReadings((prev) => [...prev, next]);
+    if (tutorialSandbox) {
+      setDemoReadings((prev) => [...prev, next]);
+    } else {
+      setReadings((prev) => [...prev, next]);
+    }
     setLogMsg(
-      `log > Recorded equilibrium reading #${next.id}: d₁ = ${d1Cm.toFixed(1)} cm, d₂ = ${d2Cm.toFixed(1)} cm → X = ${calcUnknownG.toFixed(1)} g.`
+      `log > ${tutorialSandbox ? '[Vix Demo] ' : ''}Recorded equilibrium reading #${next.id}: d₁ = ${d1Cm.toFixed(1)} cm, d₂ = ${d2Cm.toFixed(1)} cm → X = ${calcUnknownG.toFixed(1)} g.`
     );
   };
 
+  const exitMomentsSandbox = () => {
+    setSandboxGraphDataset(null);
+    const saved = savedRealRef.current;
+    savedRealRef.current = null;
+    setTutorialSandbox(null);
+    setDemoReadings([]);
+    if (saved) {
+      setPivotCm(saved.pivotCm);
+      setKnownMassG(saved.knownMassG);
+      setD1Cm(saved.d1Cm);
+      setD2Cm(saved.d2Cm);
+    }
+    setLogMsg('log > Exited Moments Tutorial Sandbox and restored your real metre rule.');
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onBenchControl = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ action: string; params?: Record<string, unknown> }>).detail;
+      if (!detail?.action) return;
+      const { action, params = {} } = detail;
+
+      const ensureSandbox = () => {
+        if (!savedRealRef.current) {
+          savedRealRef.current = { pivotCm, knownMassG, d1Cm, d2Cm };
+        }
+        setTutorialSandbox({
+          title: 'Tutorial Demo: Unknown Mass X_demo = 80.0 g (M₁ = 100 g)',
+          note: 'Uses an analogous 80 g test mass so your graded unknown mass X stays hidden.',
+        });
+      };
+
+      if (action === 'end_tutorial_sandbox') {
+        exitMomentsSandbox();
+      } else if (
+        action === 'start_tutorial_sandbox' ||
+        (action === 'run_demo_step' && String(params.step || 'setup') === 'setup')
+      ) {
+        ensureSandbox();
+        setDemoReadings([]);
+        setSandboxGraphDataset(null);
+        setPivotCm(50.0);
+        setKnownMassG(100);
+        setD1Cm(16.0);
+        setD2Cm(20.0);
+        setLogMsg('log > [Vix Demo · Step 1 Setup] Balanced metre rule at CG = 50.0 cm, hung M₁ = 100 g on left arm and demo mass X on right arm.');
+      } else if (action === 'run_demo_step') {
+        const trials: Record<string, { idx: number; d1: number }> = {
+          trial_1: { idx: 0, d1: 16.0 },
+          trial_2: { idx: 1, d1: 24.0 },
+          trial_3: { idx: 2, d1: 30.0 },
+          trial_4: { idx: 3, d1: 36.0 },
+        };
+        const spec = trials[String(params.step || 'trial_1')];
+        if (spec) {
+          ensureSandbox();
+          setPivotCm(50.0);
+          setKnownMassG(100);
+          const d2Val = Number(((100 * spec.d1) / 80.0).toFixed(1));
+          setD1Cm(spec.d1);
+          setD2Cm(d2Val);
+          const row: MomentsReading = {
+            id: spec.idx + 1,
+            knownMassG: 100,
+            d1Cm: spec.d1,
+            d2Cm: d2Val,
+            calcUnknownG: 80.0,
+          };
+          setDemoReadings((prev) => {
+            const updated = [...prev.filter((r) => r.d1Cm !== spec.d1), row].sort(
+              (a, b) => a.d1Cm - b.d1Cm
+            );
+            if (updated.length >= 2) {
+              setSandboxGraphDataset({
+                lab: 'physics',
+                returnRoute: '/lab/physics/moments',
+                returnLabel: 'Moments Lab',
+                title: 'Principle of Moments (Analogous X_demo = 80.0 g)',
+                subtitle: 'Graph of d₁ against d₂ (M₁ = 100 g)',
+                xLabel: 'Right arm d₂',
+                yLabel: 'Left arm d₁',
+                xUnit: 'cm',
+                yUnit: 'cm',
+                extraColHeader: 'M₁ (g)',
+                xMax: 50.0,
+                yMax: 45.0,
+                formulaNote: 'M₁ · d₁ = X · d₂ → slope Δd₁ / Δd₂ = X / M₁ = 0.80',
+                derivedConstantLabel: 'Demo Unknown Mass X_demo',
+                derivedConstantValue: '80.0 g',
+                points: updated.map((b, i) => ({
+                  sn: i + 1,
+                  x: b.d2Cm,
+                  y: b.d1Cm,
+                  xFormatted: b.d2Cm.toFixed(1),
+                  yFormatted: b.d1Cm.toFixed(1),
+                  extraCol: `${b.knownMassG} g`,
+                })),
+              });
+            }
+            return updated;
+          });
+          setLogMsg(
+            `log > [Vix Demo · Trial ${spec.idx + 1}/4] Balanced horizontally at d₁ = ${spec.d1.toFixed(1)} cm, d₂ = ${d2Val.toFixed(1)} cm → X = 80.0 g.`
+          );
+        }
+      }
+    };
+    window.addEventListener('vix:bench-control', onBenchControl);
+    return () => window.removeEventListener('vix:bench-control', onBenchControl);
+  });
+
   const meanUnknownG =
-    readings.reduce((s, r) => s + r.calcUnknownG, 0) / Math.max(1, readings.length);
+    activeReadings.reduce((s, r) => s + r.calcUnknownG, 0) / Math.max(1, activeReadings.length);
 
   // SVG coordinates: 100 cm rule mapped to 480px width (x = 80 to 560)
   const cmToPx = (cm: number) => 80 + (cm / 100) * 480;
@@ -251,7 +378,7 @@ export function MomentsLab() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1E2A42]">
-                  {readings.map((r) => (
+                  {activeReadings.map((r) => (
                     <tr key={r.id}>
                       <td className="py-1.5 px-2 text-white">{r.knownMassG}</td>
                       <td className="py-1.5 px-2 text-[#60A5FA]">{r.d1Cm.toFixed(1)}</td>
@@ -289,7 +416,7 @@ export function MomentsLab() {
               >
                 d₂ / cm
               </text>
-              {readings.map((r) => {
+              {activeReadings.map((r) => {
                 const cx = 32 + (r.d1Cm / 50) * 200;
                 const cy = 138 - (r.d2Cm / 50) * 115;
                 return (
@@ -309,6 +436,23 @@ export function MomentsLab() {
         </div>
       }
     >
+      {tutorialSandbox && (
+        <div className="mb-2 px-4 py-2.5 rounded-xl bg-[#0F2942] border border-[#38BDF8] flex flex-wrap items-center justify-between gap-2 text-xs z-20">
+          <div>
+            <span className="font-mono font-bold text-[#38BDF8] mr-2">VIX LIVE TUTORIAL SANDBOX</span>
+            <span className="text-white font-semibold">{tutorialSandbox.title}</span>
+            <span className="text-[#93C5FD] ml-2">({tutorialSandbox.note})</span>
+          </div>
+          <button
+            type="button"
+            onClick={exitMomentsSandbox}
+            className="px-3 py-1 rounded-lg bg-[#38BDF8] hover:bg-[#0EA5E9] text-[#0B1220] font-bold text-[11px] cursor-pointer shrink-0"
+          >
+            Exit Demo &amp; Restore My Bench
+          </button>
+        </div>
+      )}
+
       {/* Top Status Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 z-10">
         <div className="px-3 py-1.5 rounded-xl bg-[#121A2B]/90 border border-[#22304A] font-mono text-xs">

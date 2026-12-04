@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { LabLayout } from '../../lab-shell/LabLayout';
+import { setSandboxGraphDataset } from '../../lib/sandboxDemoBridge';
 
 type TapSetting = 'closed' | 'dropwise' | 'slow' | 'fast';
 
@@ -24,13 +25,34 @@ export function TitrationLab() {
   const [swirled, setSwirled] = useState(true);
   const [titrations, setTitrations] = useState<TitreRow[]>(INITIAL_TITRATIONS);
   const [logMsg, setLogMsg] = useState(
-    'log > Flask 3 prepared: 25.0 cm³ of B + 2 drops phenolphthalein.'
+    'log > Flask prepared: 25.0 cm³ of B (NaOH) + 2 drops phenolphthalein.'
   );
+
+  // Vix Live Tutorial Sandbox Mode (analogous 18.50 cm³ methyl-orange acid so student's graded 24.20 cm³ acid stays untouched)
+  const [tutorialSandbox, setTutorialSandbox] = useState<{
+    title: string;
+    note: string;
+  } | null>(null);
+  const [demoTitrations, setDemoTitrations] = useState<TitreRow[]>([]);
+  const savedRealRef = useRef<{
+    initialReading: number;
+    buretteReading: number;
+    indicator: 'Phenolphthalein' | 'Methyl orange';
+    swirled: boolean;
+  } | null>(null);
+  const demoTimersRef = useRef<number[]>([]);
+
+  const clearDemoTimers = () => {
+    for (const id of demoTimersRef.current) window.clearTimeout(id);
+    demoTimersRef.current = [];
+  };
+  useEffect(() => () => clearDemoTimers(), []);
 
   const lastTickRef = useRef<number>(0);
 
-  // Equivalence volume = 24.20 cm³ (gives titre = 24.20 cm³, so final reading = 24.60 cm³ when initial = 0.40)
-  const equivalenceTitre = 24.2;
+  // Graded equivalence = 24.20 cm³; analogous Tutorial Sandbox equivalence = 18.50 cm³
+  const equivalenceTitre = tutorialSandbox ? 18.5 : 24.2;
+  const activeTitrations = tutorialSandbox ? demoTitrations : titrations;
   const volumeDelivered = Math.max(0, buretteReading - initialReading);
 
   const flowRates: Record<TapSetting, number> = {
@@ -106,14 +128,14 @@ export function TitrationLab() {
     setTapSetting('closed');
     const roundedFinal = Math.round(buretteReading * 20) / 20;
     const titre = Number((roundedFinal - initialReading).toFixed(2));
-    const idx = titrations.length;
+    const idx = activeTitrations.length;
     const label = idx === 0 ? 'Rough' : idx === 1 ? '1st' : idx === 2 ? '2nd' : `${idx}th`;
-    const isConcordant = titrations.some(
+    const isConcordant = activeTitrations.some(
       (t) => t.label !== 'Rough' && Math.abs(t.titre - titre) <= 0.1
     );
 
     const newRow: TitreRow = {
-      id: titrations.length + 1,
+      id: activeTitrations.length + 1,
       label,
       initial: initialReading,
       final: roundedFinal,
@@ -121,11 +143,162 @@ export function TitrationLab() {
       concordant: isConcordant,
     };
 
-    setTitrations((prev) => [...prev, newRow]);
+    if (tutorialSandbox) {
+      setDemoTitrations((prev) => [...prev, newRow]);
+    } else {
+      setTitrations((prev) => [...prev, newRow]);
+    }
     setLogMsg(
-      `log > Recorded ${label} titration: initial ${initialReading.toFixed(2)} cm³, final ${roundedFinal.toFixed(2)} cm³, titre ${titre.toFixed(2)} cm³.`
+      `log > ${tutorialSandbox ? '[Vix Demo] ' : ''}Recorded ${label} titration: initial ${initialReading.toFixed(2)} cm³, final ${roundedFinal.toFixed(2)} cm³, titre ${titre.toFixed(2)} cm³.`
     );
   };
+
+  const exitTitrationSandbox = () => {
+    clearDemoTimers();
+    setSandboxGraphDataset(null);
+    const saved = savedRealRef.current;
+    savedRealRef.current = null;
+    setTutorialSandbox(null);
+    setDemoTitrations([]);
+    setTapSetting('closed');
+    if (saved) {
+      setInitialReading(saved.initialReading);
+      setBuretteReading(saved.buretteReading);
+      setIndicator(saved.indicator);
+      setSwirled(saved.swirled);
+    }
+    setLogMsg('log > Exited Titration Tutorial Sandbox and restored your real burette & table.');
+  };
+
+  // Vix Live Tutorial Sandbox listener for Chemistry Titration (step-by-step Rough -> 1st Accurate -> 2nd Concordant)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onBenchControl = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ action: string; params?: Record<string, unknown> }>).detail;
+      if (!detail?.action) return;
+      const { action, params = {} } = detail;
+
+      const ensureSandbox = () => {
+        if (!savedRealRef.current) {
+          savedRealRef.current = { initialReading, buretteReading, indicator, swirled };
+        }
+        setTutorialSandbox({
+          title: String(
+            params.scenarioTitle || 'Tutorial Demo: Analogous Acid Titration (Methyl Orange · Ve = 18.50 cm³)'
+          ),
+          note: String(
+            params.analogNote ||
+              'Uses a separate 18.50 cm³ demo acid so your graded acid A concentration stays hidden.'
+          ),
+        });
+      };
+
+      if (action === 'end_tutorial_sandbox') {
+        exitTitrationSandbox();
+        return;
+      }
+
+      if (action === 'start_tutorial_sandbox' || (action === 'run_demo_step' && String(params.step || 'setup') === 'setup')) {
+        clearDemoTimers();
+        ensureSandbox();
+        setDemoTitrations([]);
+        setSandboxGraphDataset(null);
+        setTapSetting('closed');
+        setIndicator('Methyl orange');
+        setInitialReading(0.0);
+        setBuretteReading(0.0);
+        setSwirled(true);
+        setLogMsg(
+          'log > [Vix Demo · Step 1 Setup] Rinsed & filled burette to 0.00 cm³, pipetted 25.0 cm³ NaOH, added 2 drops Methyl orange (yellow in base).'
+        );
+        return;
+      }
+
+      if (action === 'run_demo_step') {
+        const step = String(params.step || 'trial_1');
+        clearDemoTimers();
+        ensureSandbox();
+        setIndicator('Methyl orange');
+
+        const trialSpecs: Record<string, { id: number; label: string; finalVol: number; concordant: boolean }> = {
+          trial_1: { id: 1, label: 'Rough', finalVol: 18.9, concordant: false },
+          trial_2: { id: 2, label: '1st', finalVol: 18.5, concordant: false },
+          trial_3: { id: 3, label: '2nd', finalVol: 18.55, concordant: true },
+          trial_4: { id: 4, label: '3rd', finalVol: 18.5, concordant: true },
+        };
+        const spec = trialSpecs[step];
+        if (spec) {
+          setTapSetting('closed');
+          setInitialReading(0.0);
+          setBuretteReading(0.0);
+          setSwirled(true);
+
+          // Smooth visible delivery animation: fast to near endpoint, dropwise to exact endpoint, swirl & record!
+          const t1 = window.setTimeout(() => {
+            setBuretteReading(Math.max(0, spec.finalVol - 2.0));
+            setSwirled(false);
+            setLogMsg(`log > [Vix Demo] Running acid steadily near endpoint (${(spec.finalVol - 2.0).toFixed(2)} cm³)...`);
+          }, 260);
+          const t2 = window.setTimeout(() => {
+            setBuretteReading(spec.finalVol);
+            setSwirled(true);
+            const row: TitreRow = {
+              id: spec.id,
+              label: spec.label,
+              initial: 0.0,
+              final: spec.finalVol,
+              titre: spec.finalVol,
+              concordant: spec.concordant,
+            };
+            setDemoTitrations((prev) => {
+              const updated = [...prev.filter((r) => r.label !== spec.label), row];
+              if (updated.length >= 2) {
+                setSandboxGraphDataset({
+                  lab: 'chemistry',
+                  returnRoute: '/lab/chemistry/titration',
+                  returnLabel: 'Titration Lab',
+                  title: 'Acid–Base Titration Curve (Analogous Demo Acid · Ve = 18.50 cm³)',
+                  subtitle: 'pH vs Volume of Acid Added (Concordant mean = 18.53 cm³)',
+                  xLabel: 'Volume of Acid Added',
+                  yLabel: 'Flask pH',
+                  xUnit: 'cm³',
+                  yUnit: 'pH',
+                  extraColHeader: 'Colour',
+                  xMax: 30.0,
+                  yMax: 14.0,
+                  formulaNote: 'C_A · V_A = C_B · V_B → C_A = (0.100 × 25.0) / 18.53',
+                  derivedConstantLabel: 'Demo Acid Concentration C_A',
+                  derivedConstantValue: '0.135 mol dm⁻³',
+                  points: [
+                    { sn: 1, x: 0.0, y: 12.8, xFormatted: '0.00', yFormatted: '12.8', extraCol: 'Yellow (base)' },
+                    { sn: 2, x: 15.0, y: 11.4, xFormatted: '15.00', yFormatted: '11.4', extraCol: 'Yellow' },
+                    { sn: 3, x: 18.5, y: 7.0, xFormatted: '18.50', yFormatted: '7.0', extraCol: 'Orange endpoint' },
+                    { sn: 4, x: 22.0, y: 2.1, xFormatted: '22.00', yFormatted: '2.1', extraCol: 'Red (excess acid)' },
+                  ],
+                });
+              }
+              return updated;
+            });
+            setLogMsg(
+              `log > [Vix Demo · ${spec.label}] Swirled flask → sharp endpoint at ${spec.finalVol.toFixed(2)} cm³${spec.concordant ? ' (CONCORDANT ≤ 0.10 cm³ ✓)' : ''}.`
+            );
+          }, 780);
+          demoTimersRef.current = [t1, t2];
+        }
+      } else if (action === 'set_tap' && typeof params.tap === 'string') {
+        handleSetTap(params.tap as TapSetting);
+      } else if (action === 'swirl_flask') {
+        handleSwirl();
+      } else if (action === 'refill_burette') {
+        handleRefillAndNewFlask();
+      } else if (action === 'record_demo_trial') {
+        handleRecordFinal();
+      }
+    };
+
+    window.addEventListener('vix:bench-control', onBenchControl);
+    return () => window.removeEventListener('vix:bench-control', onBenchControl);
+  });
 
   // Liquid height inside burette (0 cm³ is at y=30, 50 cm³ is at y=330)
   const liquidTopY = 30 + (buretteReading / 50) * 300;
@@ -303,7 +476,7 @@ export function TitrationLab() {
         <div className="space-y-3.5">
           <div>
             <h2 className="font-display text-sm font-bold text-[#E6EBF5] mb-2">
-              Titration table
+              {tutorialSandbox ? 'Demo Titration table' : 'Titration table'}
             </h2>
             <div className="bg-[#121A2B] border border-[#22304A] rounded-xl overflow-hidden">
               <table className="w-full text-xs font-mono">
@@ -316,7 +489,7 @@ export function TitrationLab() {
                   </tr>
                 </thead>
                 <tbody>
-                  {titrations.map((row) => (
+                  {activeTitrations.map((row) => (
                     <tr
                       key={row.id}
                       className="border-b border-[#1E2A42]/60 last:border-b-0 text-[#E6EBF5]"
@@ -399,10 +572,30 @@ export function TitrationLab() {
         </div>
       }
     >
+      {/* Vix Live Tutorial Sandbox Banner */}
+      {tutorialSandbox && (
+        <div className="mb-2 px-4 py-2.5 rounded-xl bg-[#0F2942] border border-[#38BDF8] flex flex-wrap items-center justify-between gap-2 text-xs z-20">
+          <div>
+            <span className="font-mono font-bold text-[#38BDF8] mr-2">
+              VIX LIVE TUTORIAL SANDBOX
+            </span>
+            <span className="text-white font-semibold">{tutorialSandbox.title}</span>
+            <span className="text-[#93C5FD] ml-2">({tutorialSandbox.note})</span>
+          </div>
+          <button
+            type="button"
+            onClick={exitTitrationSandbox}
+            className="px-3 py-1 rounded-lg bg-[#38BDF8] hover:bg-[#0EA5E9] text-[#0B1220] font-bold text-[11px] cursor-pointer shrink-0"
+          >
+            Exit Demo &amp; Restore My Bench
+          </button>
+        </div>
+      )}
+
       {/* Top Status Pill on Bench */}
       <div className="flex items-center justify-between z-10">
         <div className="px-3 py-1 rounded-full bg-[#121A2B]/90 border border-[#22304A] text-xs text-[#E6EBF5]">
-          Titration {titrations.length}nd · tap {tapSetting}
+          Titration #{activeTitrations.length + 1} · tap {tapSetting}
         </div>
         {!swirled && (
           <div className="px-3 py-1 rounded-full bg-[#3A2112] border border-[#F97316] text-xs text-[#FDBA74]">

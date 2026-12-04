@@ -100,7 +100,15 @@ VIX_LIVE_TOOLS: list[dict[str, Any]] = [
                         },
                         "label": {
                             "type": "STRING",
-                            "description": "Short human-readable pointer badge label, e.g. 'Laboratories Hub' or 'Practical Switcher Dropdown'.",
+                            "description": "Short human-readable pointer badge label, e.g. 'Clamp height → length L' or 'Dropwise tap button'.",
+                        },
+                        "control_query": {
+                            "type": "STRING",
+                            "description": (
+                                "Optional exact label or keywords of a SPECIFIC slider, button, or input on screen "
+                                "(from `visibleControls`, e.g. 'Clamp height', 'Release angle', 'Record reading', 'Dropwise', 'Swirl flask', 'Rheostat', 'Zero gauge') "
+                                "so the orange spotlight box wraps THAT EXACT CONTROL directly!"
+                            ),
                         },
                     },
                     "required": ["region_id"],
@@ -356,6 +364,26 @@ def _build_non_lab_greeting_prompt(first_name: str, page_title: str, route: str)
     )
 
 
+def _format_controls_summary(controls: list[Any] | None) -> str:
+    if not controls:
+        return "none yet (call inspect_student_screen if needed)"
+    parts: list[str] = []
+    for item in controls[:24]:
+        if not isinstance(item, dict):
+            continue
+        lbl = str(item.get("label") or "").strip()
+        reg = str(item.get("region") or "").strip()
+        side = str(item.get("side") or "").strip()
+        val = item.get("value")
+        if not lbl:
+            continue
+        entry = f"'{lbl}' [{reg}/{side}]"
+        if val is not None and str(val).strip():
+            entry += f"={val}"
+        parts.append(entry)
+    return "; ".join(parts) if parts else "none"
+
+
 def _build_live_system_instruction(
     *,
     first_name: str,
@@ -365,8 +393,10 @@ def _build_live_system_instruction(
     locale: str,
     accent: str,
     readings_count: int,
+    visible_controls: list[Any] | None = None,
 ) -> str:
     is_lab_page = _is_lab_workspace_route(current_route)
+    controls_line = _format_controls_summary(visible_controls)
     graded_rule = (
         "CRITICAL GRADED-MODE ACADEMIC INTEGRITY RULE: You MUST NEVER reveal final numerical answers, "
         "calculated values of g, slopes, titres, or confirm whether a specific number is right or wrong. "
@@ -375,10 +405,12 @@ def _build_live_system_instruction(
         else "Guide Socratically, encouraging the student to measure and compute values themselves."
     )
     page_header = (
-        f"Current active lab workspace: {experiment_title} (Route: {current_route}, Mode: {mode}, Readings recorded so far: {readings_count}).\n\n"
+        f"Current active lab workspace: {experiment_title} (Route: {current_route}, Mode: {mode}, Readings recorded so far: {readings_count}).\n"
+        f"LIVE VISIBLE CONTROLS ON SCREEN RIGHT NOW: {controls_line}\n\n"
         if is_lab_page
         else (
             f"Current active screen: {experiment_title} (Route: {current_route}) — THIS IS A WEBSITE/PORTAL PAGE, NOT AN OPEN LAB BENCH!\n"
+            f"LIVE VISIBLE CONTROLS ON SCREEN RIGHT NOW: {controls_line}\n"
             "CRITICAL NON-LAB PAGE RULE:\n"
             "- There is NO interactive lab bench on this screen right now. NEVER say 'I can see you are in the lab studio', "
             "NEVER offer to help with 'this lab bench' or run a bench sandbox here.\n"
@@ -417,6 +449,11 @@ def _build_live_system_instruction(
         "  • STEP 6 (`return_to_lab_for_practice(lab_route)`): Once they understand the graph and slope, bring them smoothly back to their own real lab bench so they can practice on their own while you watch and gently correct any mistakes!\n"
         "  • CRITICAL RULE: NEVER silently generate multiple rows in one turn! Always teach the instrument, the measurement, and the math for each step and check in with the student.\n"
         "  • On Isometric Drawing: call `start_tutorial_sandbox`, then teach one stage per turn explaining each line weight (`draw_iso_crate` -> explain faint 2H boxing-in -> `draw_iso_outlines` -> explain bold HB visible edges -> `draw_iso_hidden` -> explain dashed hidden-detail edges -> `end_tutorial_sandbox`).\n"
+        "FULL-SCREEN CONTROL VISION & EXACT SPOTLIGHTING (NEVER GUESS WHERE A CONTROL IS!):\n"
+        "- You receive `LIVE VISIBLE CONTROLS ON SCREEN` (`'label' [region/side]=value`) on boot, on every screen change, and from `inspect_student_screen`.\n"
+        "- Whenever the student asks HOW to adjust/change/click anything on screen (e.g., 'how do I increase the length?', 'where is the dropwise tap?', 'how do I zero the gauge?'), "
+        "ALWAYS read its true `region` and `side` (`bottom`, `left`, `right`, `top`, `center`) from `visibleControls` (NEVER say 'left apparatus tray' if the control is at `instrument-dock/bottom`!) "
+        "AND immediately call `spotlight_region(region_id=<region>, control_query='<exact label>', label='<short label>')` so the glowing orange spotlight box wraps THAT EXACT slider or button directly on screen!\n"
         "LIVE STUDENT CORRECTION & SCREEN-CHANGE AWARENESS:\n"
         "- Whenever you receive a `[LIVE SCREEN CONTEXT UPDATE: ...]` message, immediately adopt that new screen, route, headings, and visible regions as your current reality—NEVER talk about a previous page after the student navigates away!\n"
         "- Always check `warnings` from `inspect_student_screen` and live screen updates. If the student makes a real mistake (e.g., pendulum release angle > 10°, eye parallax off-level, open circuit loop, plug key open, dial gauge stiction, missing unloading phase, inconsistent decimal places, fewer than 5 points, or an outlier on their graph), GENTLY and clearly correct them, explain WHY that mistake affects accuracy, and tell them the exact adjustment to fix it (without ever revealing graded final answers)!\n"
@@ -485,7 +522,9 @@ class GeminiLiveVixBridge:
             if self.screen_map
             else []
         )
-        sig = f"{self.current_route}|{screen_kind}|{sandbox_active}|{readings_count}|{warnings}"
+        visible_controls = sim.get("visibleControls") or []
+        controls_summary = _format_controls_summary(visible_controls)
+        sig = f"{self.current_route}|{screen_kind}|{sandbox_active}|{readings_count}|{warnings}|{len(visible_controls)}"
         if sig == self._last_pushed_context_sig:
             return
         self._last_pushed_context_sig = sig
@@ -495,8 +534,9 @@ class GeminiLiveVixBridge:
             f"route={self.current_route}, screenKind={screen_kind}, title='{self.experiment_title}', "
             f"isLabPage={_is_lab_workspace_route(self.current_route)}, sandboxActive={sandbox_active}, "
             f"readingsCount={readings_count}, visibleRegions={visible_ids}, "
-            f"headings={headings[:4]}, studentWarnings={warnings}. "
-            "Always base your answers strictly on this CURRENT screen and gently correct any studentWarnings when relevant.]"
+            f"headings={headings[:4]}, visibleControls=({controls_summary}), studentWarnings={warnings}. "
+            "Always base your answers strictly on this CURRENT screen, use exact control sides from visibleControls, "
+            "pass control_query to spotlight_region when referencing a control, and gently correct any studentWarnings.]"
         )
         try:
             await g_ws.send_str(
@@ -584,6 +624,7 @@ class GeminiLiveVixBridge:
                 "readingsTarget": sim.get("readingsTarget", 6),
                 "recordedLengths": sim.get("recordedLengths", []),
                 "warnings": sim.get("warnings", []),
+                "visibleControls": sim.get("visibleControls", []),
                 "pointerTarget": pt.model_dump() if pt else None,
                 "visibleRegions": [
                     {"id": r.id, "label": r.label, "summary": r.summary}
@@ -606,14 +647,25 @@ class GeminiLiveVixBridge:
         if name == "spotlight_region":
             rid = str(args.get("region_id") or "bench")
             lbl = str(args.get("label") or "")
+            ctrl_q = str(args.get("control_query") or "").strip()
             await self.send_browser_json(
                 {
                     "type": "rpc",
                     "method": "spotlight",
-                    "payload": {"regionId": rid, "label": lbl, "durationMs": 7000},
+                    "payload": {
+                        "regionId": rid,
+                        "label": lbl,
+                        "controlQuery": ctrl_q or None,
+                        "durationMs": 7000,
+                    },
                 }
             )
-            return {"spotlighted": rid, "label": lbl, "status": "ok"}
+            return {
+                "spotlighted": rid,
+                "controlQuery": ctrl_q or None,
+                "label": lbl,
+                "status": "ok",
+            }
 
         if name == "start_studio_tour":
             await self.send_browser_json({"type": "ui_action", "action": "start_tour"})
@@ -730,6 +782,42 @@ class GeminiLiveVixBridge:
                         "trial_2": "Load 2 recorded: 400 g (W = 3.92 N), tapped bench — notice deflection doubled proportionally with load!",
                         "trial_3": "Load 3 recorded: 600 g (W = 5.88 N), tapped bench and recorded.",
                         "trial_4": "Load 4 recorded: 800 g (W = 7.84 N) with unloading hysteresis check. Ready for `open_worked_example_graph`!",
+                    }
+                    resp["stepSummary"] = step_facts.get(step_name, f"Completed {step_name}.")
+                elif "titration" in route_l:
+                    step_facts = {
+                        "setup": "Entered analogous Acid Titration sandbox (Methyl orange indicator, Ve = 18.50 cm³ — separate from your graded acid A!). Burette rinsed & filled to 0.00 cm³, 25.0 cm³ NaOH pipetted into conical flask (yellow in base). Explain why we rinse the burette with acid and read the bottom of the meniscus, then ask if ready for the Rough titration!",
+                        "trial_1": "Rough titration completed: delivered fast then swirled → overshot slightly at 18.90 cm³ (red). Explain WHY we do a rough run first (to know where to slow down to dropwise on accurate runs!), then ask if ready for Accurate Titration 1.",
+                        "trial_2": "1st Accurate titration completed: ran fast to 16.50 cm³, slowed to dropwise while swirling → sharp yellow-to-orange endpoint at 18.50 cm³!",
+                        "trial_3": "2nd Accurate titration completed: sharp endpoint at 18.55 cm³ (within 0.05 cm³ ≤ 0.10 cm³ of 1st run → CONCORDANT!). Mean titre = 18.53 cm³ → C_A = (0.100 × 25.0)/18.53 = 0.135 mol dm⁻³. Ready for `open_worked_example_graph` to inspect the pH curve!",
+                        "trial_4": "3rd concordant check recorded at 18.50 cm³. Ready for `open_worked_example_graph`!",
+                    }
+                    resp["stepSummary"] = step_facts.get(step_name, f"Completed {step_name}.")
+                elif "qualitative" in route_l:
+                    step_facts = {
+                        "setup": "Entered Qualitative Salt Analysis sandbox with Sample D (FeSO₄·7H₂O, pale green crystals) so Sample C stays for your own practice. Explain systematic cation + anion testing, then ask if ready for Test 1.",
+                        "trial_1": "Test 1: Added NaOH(aq) dropwise → dirty green gelatinous precipitate formed (Fe²⁺ suspected).",
+                        "trial_2": "Test 2: Added NaOH(aq) in excess → precipitate remained insoluble (Fe²⁺ confirmed).",
+                        "trial_3": "Test 3: Added BaCl₂(aq) + dilute HCl → thick white precipitate insoluble in HCl (SO₄²⁻ confirmed → FeSO₄!).",
+                        "trial_4": "Test 4: Heated dry solid → water droplets condensed on cool upper tube (hydrated salt confirmed!). Ready to call `end_tutorial_sandbox` so student tests Sample C!",
+                    }
+                    resp["stepSummary"] = step_facts.get(step_name, f"Completed {step_name}.")
+                elif "refraction" in route_l:
+                    step_facts = {
+                        "setup": "Entered Refraction sandbox with Dense Flint glass (n = 1.62) instead of Crown glass (1.50), placed optical pins P1–P4 with zero parallax at i = 20°. Explain why pins are spaced ≥ 5 cm apart, then ask if ready for Trial 1.",
+                        "trial_1": "Trial 1 recorded: i = 20° → r = 12.2°, sin i = 0.342, sin r = 0.211 → sin i / sin r = 1.62.",
+                        "trial_2": "Trial 2 recorded: i = 35° → r = 20.7°, sin i = 0.574, sin r = 0.354 → n = 1.62.",
+                        "trial_3": "Trial 3 recorded: i = 50° → r = 28.2°, sin i = 0.766, sin r = 0.473 → n = 1.62.",
+                        "trial_4": "Trial 4 recorded: i = 65° → r = 34.0°, sin i = 0.906, sin r = 0.559 → n = 1.62. Ready for `open_worked_example_graph`!",
+                    }
+                    resp["stepSummary"] = step_facts.get(step_name, f"Completed {step_name}.")
+                elif "moments" in route_l:
+                    step_facts = {
+                        "setup": "Entered Principle of Moments sandbox with balanced metre rule at CG = 50.0 cm, known mass M1 = 100 g on left arm and analogous demo mass X_demo = 80.0 g on right arm. Explain why we find the CG first, then ask if ready for Trial 1.",
+                        "trial_1": "Trial 1 balanced: d1 = 16.0 cm, d2 = 20.0 cm → M1·d1 = 1600 g·cm = X·d2 → X = 80.0 g.",
+                        "trial_2": "Trial 2 balanced: d1 = 24.0 cm, d2 = 30.0 cm → X = 80.0 g.",
+                        "trial_3": "Trial 3 balanced: d1 = 30.0 cm, d2 = 37.5 cm → X = 80.0 g.",
+                        "trial_4": "Trial 4 balanced: d1 = 36.0 cm, d2 = 45.0 cm → X = 80.0 g. Ready for `open_worked_example_graph`!",
                     }
                     resp["stepSummary"] = step_facts.get(step_name, f"Completed {step_name}.")
             return resp
@@ -1133,6 +1221,9 @@ class GeminiLiveVixBridge:
             locale=self.locale,
             accent=accent,
             readings_count=readings_count,
+            visible_controls=(self.screen_map.sim or {}).get("visibleControls")
+            if self.screen_map
+            else None,
         )
 
         url = f"{GEMINI_LIVE_WS_URL}?key={api_key}"

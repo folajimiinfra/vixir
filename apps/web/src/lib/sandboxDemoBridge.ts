@@ -8,7 +8,7 @@ export interface SandboxGraphPoint {
 }
 
 export interface SandboxGraphDataset {
-  lab: 'physics' | 'electronics' | 'engineering';
+  lab: 'physics' | 'chemistry' | 'electronics' | 'engineering';
   returnRoute: string;
   returnLabel: string;
   title: string;
