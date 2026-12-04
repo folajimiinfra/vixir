@@ -234,7 +234,7 @@ export function LabLayout({
     if (activeVixRegion === region) {
       return 'ring-2 ring-[#FDBA74] shadow-[0_0_28px_rgba(249,115,22,0.35)] z-10 transition-all';
     }
-    return dimNonActive ? 'opacity-40 transition-opacity' : '';
+    return dimNonActive ? 'opacity-75 transition-opacity' : '';
   };
 
   const handleCallVix = () => {
